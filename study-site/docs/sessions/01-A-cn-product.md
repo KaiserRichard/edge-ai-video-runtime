@@ -6,106 +6,38 @@ part: A
 ---
 # Session 1 — Phần A. Kiến trúc hệ thống, camera và nguồn dữ liệu
 
-**Thời gian học dự kiến:** 35–45 phút.
+**Mục tiêu:** Hiểu đường đi của một frame, lý do nén JPEG, cách tính bitrate và cách đọc kết quả CN-T2/T5. Dành khoảng 20–30 phút cho nội dung chính và thao tác widget; phần đọc thêm và bảo vệ có thể học sau.
 
-Sau phần này, bạn có thể giải thích hệ thống đang giải quyết bài toán gì, ảnh được tạo ra như thế nào, tại sao cần nén JPEG và dữ liệu đi từ Raspberry Pi đến laptop ra sao.
+## A1. Một ảnh đi qua hệ thống như thế nào?
 
-Chúng ta chưa cần đọc code phức tạp hay hiểu toàn bộ giao thức mạng. Trước tiên, hãy hiểu thứ mà hệ thống đang truyền đi.
+Giả sử ta muốn camera trên Raspberry Pi gửi ảnh liên tục sang laptop để nhận dạng. Nếu đường truyền chậm hoặc laptop xử lý không kịp, kết quả AI có thể đến khi vật thể đã di chuyển sang vị trí khác. Vậy bài toán không chỉ là **gửi được ảnh**, mà còn là nhận đủ ảnh, đúng hạn và sử dụng thông tin còn mới.
 
-## A1. Sản phẩm của chúng ta làm gì?
+![Sơ đồ khái niệm hệ thống](../assets/img/cn_pipeline_overview.jpg)
 
-Giả sử bạn muốn dùng camera để quan sát một vật thể. Bạn không muốn thực hiện toàn bộ quá trình nhận dạng ngay tại thiết bị gắn camera. Thay vào đó, bạn gửi ảnh đến một máy tính khác có khả năng xử lý.
+*CONCEPTUAL — Đường đi của dữ liệu; dashboard và phản hồi không được thể hiện đầy đủ trong hình.*
 
-Bài toán đặt ra là: **làm thế nào để truyền liên tục các ảnh qua mạng, nhận đủ dữ liệu và đưa những ảnh còn hữu ích vào mô hình AI?**
+| Thành phần | Nhiệm vụ |
+|---|---|
+| Nguồn ảnh + Raspberry Pi | Tạo/đọc JPEG, chia frame thành các gói RTP và gửi bằng UDP. |
+| Laptop (receiver) | Nhận gói, ghép lại ảnh (reassembly), kiểm tra thời hạn và đưa ảnh hợp lệ vào AI nếu bật. |
+| Phản hồi RTCP | Báo tình trạng tiếp nhận về sender; có thể dùng làm đầu vào cho điều chỉnh bitrate. |
+| Dashboard | Hiển thị telemetry và kết quả, không quyết định trực tiếp việc nhận hay loại ảnh. |
 
-![Sơ đồ nguyên lý của sản phẩm truyền video qua mạng](../assets/img/cn_pipeline_overview.jpg)
+![Minh họa packetization](../assets/img/cn_packetization.jpg)
 
-*Sơ đồ nguyên lý của sản phẩm truyền video qua mạng.*
+*CONCEPTUAL — Sender chia **chuỗi byte JPEG** thành các mảnh, không cắt ảnh thành từng vùng không gian như hình minh họa. Mất mảnh bắt buộc có thể khiến cả frame không ghép được.*
 
-Hệ thống có bốn thành phần chính.
+Ở Phần A, ta tìm hiểu dữ liệu trước khi gửi. Phần B sẽ giải thích RTP, UDP, RTCP, jitter và hàng đợi. Session 2 dùng SimEvents v2 để nghiên cứu những cơ chế này bằng thực thể mô phỏng, không xử lý từng pixel thật.
 
-| Thành phần   | Nhiệm vụ                                      |
-| ------------ | --------------------------------------------- |
-| Camera       | Tạo ra các ảnh liên tiếp                      |
-| Raspberry Pi | Chuẩn bị ảnh và gửi dữ liệu qua mạng          |
-| Laptop       | Nhận dữ liệu, ghép ảnh và có thể thực hiện AI |
-| Dashboard    | Hiển thị hình ảnh và các thông số hoạt động   |
+## A2. Camera tạo bao nhiêu dữ liệu?
 
-Trong thực tế, đường truyền Ethernet hoặc Wi-Fi có thể gặp mất gói, chậm trễ hoặc biến động thời gian đến.
+Video là chuỗi ảnh (frame). Tốc độ khung hình \(f\) tính bằng FPS (frame/s). Với cấu hình CN-T2 là 15 FPS, khoảng cách danh định giữa hai frame là:
 
-Vì vậy, sản phẩm không chỉ đơn giản là gửi được ảnh từ máy này sang máy khác. Nó còn phải trả lời các câu hỏi:
+\[T_f=\frac{1}{f}=\frac{1}{15}\,\text{s}=66.67\,\text{ms}.\]
 
-- Nếu một phần dữ liệu ảnh bị mất thì sao?
-- Nếu ảnh đến quá muộn thì có nên tiếp tục xử lý không?
-- Nếu máy tính xử lý chậm hơn tốc độ tạo ảnh thì sao?
-- Nếu chất lượng mạng giảm thì bên gửi có nên thay đổi lượng dữ liệu truyền đi không?
+Đây là lịch lý tưởng, không phải cam kết về thời gian lấy ảnh thực tế.
 
-Đó là các vấn đề kỹ thuật chính mà chúng ta sẽ nghiên cứu trong Sessions 1 và 2.
-
-### A1.1. Sản phẩm thật khác mô hình mô phỏng như thế nào?
-
-Trong Session 1, chúng ta học sản phẩm thật: chương trình Python, ảnh JPEG, socket mạng, dữ liệu nhận và các kết quả đo.
-
-Trong Session 2, chúng ta học mô hình SimEvents đại diện cho sản phẩm đó.
-
-| Sản phẩm thật                  | Mô hình SimEvents                     |
-| ------------------------------ | ------------------------------------- |
-| Ảnh JPEG chứa dữ liệu thật     | Thực thể chứa kích thước ảnh          |
-| Gửi packet qua mạng            | Di chuyển packet entity giữa các khối |
-| Máy tính thực sự xử lý dữ liệu | Khối mô phỏng thời gian xử lý         |
-| Có log từ chương trình         | Có kết quả từ mô hình                 |
-
-Một mô hình có thể giúp chúng ta giải thích ảnh hưởng của kích thước ảnh, mất gói hoặc băng thông mà không cần xử lý từng pixel.
-
-Tuy nhiên, mô hình đó không tự chứng minh chất lượng hình ảnh hay độ chính xác nhận dạng của AI.
-
-## A2. Camera tạo ra dữ liệu gì?
-
-### A2.1. Frame — một ảnh tại một thời điểm
-
-Video có thể được xem là một chuỗi các ảnh xuất hiện liên tục. Mỗi ảnh riêng lẻ được gọi là **frame (khung hình)**.
-
-<svg viewBox="0 0 600 120" role="img" aria-label="Chuỗi frame ở 15 FPS" style="width:100%;max-width:600px;height:auto;color:inherit">
-<g fill="none" stroke="currentColor"><rect x="20" y="15" width="110" height="70" rx="6"/><rect x="165" y="15" width="110" height="70" rx="6"/><rect x="310" y="15" width="110" height="70" rx="6"/><rect x="455" y="15" width="110" height="70" rx="6"/></g>
-<g fill="#14b8a6"><circle cx="45" cy="55" r="9"/><circle cx="210" cy="50" r="9"/><circle cx="375" cy="45" r="9"/><circle cx="540" cy="40" r="9"/></g>
-<g fill="currentColor" font-size="13" text-anchor="middle"><text x="75" y="108">0 ms</text><text x="220" y="108">66.67 ms</text><text x="365" y="108">133.33 ms</text><text x="510" y="108">200 ms</text></g>
-</svg>
-
-*CALCULATED — Ví dụ chuỗi ảnh danh định ở 15 FPS.*
-
-Nếu vật thể di chuyển, vị trí của nó trong mỗi frame sẽ thay đổi. Khi hiển thị liên tục những frame này, mắt người cảm nhận được chuyển động.
-
-### A2.2. FPS và chu kỳ tạo ảnh
-
-**Frame rate (tốc độ khung hình)** cho biết camera tạo ra bao nhiêu ảnh trong một giây. Đơn vị thường dùng là FPS — Frames Per Second.
-
-Trong cấu hình CN-T2 của dự án:
-
-\[ f_{\mathrm{frame}}=15\text{ FPS} \]
-
-**SOURCE — cấu hình baseline CN-T2.**
-
-Điều đó có nghĩa là hệ thống được cấu hình tạo hoặc gửi khoảng 15 frame mỗi giây.
-
-Khoảng thời gian danh định giữa hai frame liên tiếp là:
-
-\[ \boxed{T_f=\frac{1}{f_{\mathrm{frame}}}} \]
-
-Thay số:
-
-\[ T_f=\frac{1}{15}\text{ s} \qquad \boxed{T_f=66.67\text{ ms}} \]
-
-**CALCULATED.**
-
-Nghĩa là cứ khoảng 66.67 ms, một frame mới xuất hiện theo lịch danh định.
-
-Đây không phải cam kết rằng mọi khoảng thời gian thực tế đều chính xác bằng 66.67 ms. Việc đọc nguồn ảnh, xử lý ảnh và các điều kiện vận hành có thể làm thay đổi thời điểm thực tế.
-
-### A2.3. FPS ảnh hưởng đến hệ thống ra sao?
-
-FPS cao hơn giúp biểu diễn chuyển động bằng nhiều ảnh hơn. Nhưng nếu kích thước trung bình của mỗi frame không đổi, việc tăng FPS cũng làm tăng lượng dữ liệu cần truyền trong mỗi giây.
-
-#### Interactive frame-generation clock
+<!-- WIDGET: frame-generation-clock -->
 
 <div id="s1a-frame-clock">
   <style>
@@ -163,184 +95,29 @@ FPS cao hơn giúp biểu diễn chuyển động bằng nhiều ảnh hơn. Nh�
   </script>
 </div>
 
-Hãy thử tăng từ 15 lên 30 FPS.
+Thử tăng từ 15 lên 30 FPS: chu kỳ giảm một nửa, nhưng số ảnh phải phục vụ trong một giây tăng gấp đôi.
 
-Bạn sẽ thấy chu kỳ giảm từ 66.67 xuống 33.33 ms. Trong cùng một giây, hệ thống phải chuẩn bị và truyền số ảnh gấp đôi.
+**Một frame lớn đến mức nào?** Với ảnh RGB888, mỗi pixel có 3 kênh màu, mỗi kênh 8 bit. Nếu độ phân giải là 640 × 480:
 
-## A3. Resolution — độ phân giải ảnh
+\[S_{\mathrm{raw}}=640\times480\times3=921600\,\text{B}=921.6\,\text{kB}.\]
 
-FPS cho biết số ảnh trong một giây. **Resolution (độ phân giải)** cho biết số pixel của mỗi ảnh. Đây là hai đại lượng hoàn toàn khác nhau.
+*CALCULATED — Dữ liệu pixel chưa nén; B là byte, kB dùng hệ thập phân.*
 
-<svg viewBox="0 0 600 195" role="img" aria-label="So sánh hai độ phân giải" style="width:100%;max-width:600px;height:auto;color:inherit">
-<defs><pattern id="s1a-grid" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0 H0 V16" fill="none" stroke="currentColor" stroke-opacity=".25"/></pattern></defs>
-<rect x="20" y="10" width="213" height="160" fill="url(#s1a-grid)" stroke="currentColor"/>
-<rect x="330" y="50" width="107" height="80" fill="url(#s1a-grid)" stroke="currentColor"/>
-<g fill="currentColor" font-size="13" text-anchor="middle"><text x="126" y="188">640 × 480 = 307 200 pixel</text><text x="383" y="150">320 × 240 = 76 800 pixel</text></g>
-</svg>
+Ta mới tính một ảnh. Nếu truyền 15 ảnh mỗi giây, đường truyền sẽ phải phục vụ bao nhiêu bit?
 
-*CALCULATED — Hình lưới giản lược để so sánh hai độ phân giải.*
+## A3. Vì sao nén JPEG? Quality ảnh hưởng bitrate ra sao?
 
-Nếu một ảnh có chiều rộng \(W\) và chiều cao \(H\):
+\[R_{\mathrm{raw}}=921600\times15\times8=110.592\,\text{Mb/s}.\]
 
-\[ N_{\mathrm{pixel}}=W\times H \]
+Đây là tốc độ dữ liệu RGB chưa nén, chưa tính overhead giao thức. Nhóm chọn JPEG để giảm lượng dữ liệu phải truyền, **không phải vì đã đo được đường Ethernet chỉ có 100 Mb/s**. Tốc độ link thực tế không được xác định trong bảng CN-T2/T5.
 
-Với độ phân giải 640 × 480:
+JPEG giảm kích thước ảnh bằng cách khai thác cấu trúc ảnh và lượng tử hóa thông tin. `quality` điều chỉnh mức nén, không phải phần trăm số pixel được giữ lại. Hai ảnh cùng quality vẫn có thể có kích thước khác nhau.
 
-\[ N_{\mathrm{pixel}}=640\times480 =307200 \]
+Nếu kích thước JPEG trung bình là \(\overline S\) byte/frame, bitrate dữ liệu ảnh là:
 
-Điều đó có nghĩa là ảnh chứa 307200 điểm ảnh.
+\[R_{\mathrm{image}}=8\overline S f\quad(\text{bit/s}).\]
 
-### A3.1. Một pixel chứa bao nhiêu dữ liệu?
-
-Xét ảnh RGB thông thường. RGB là viết tắt của Red, Green và Blue — ba thành phần màu đỏ, xanh lá và xanh dương.
-
-<svg viewBox="0 0 600 90" role="img" aria-label="Một pixel RGB gồm ba kênh 8 bit" style="width:100%;max-width:600px;height:auto;color:inherit">
-<rect x="20" y="15" width="170" height="45" rx="6" fill="#ef4444" fill-opacity=".25" stroke="#ef4444"/>
-<rect x="215" y="15" width="170" height="45" rx="6" fill="#22c55e" fill-opacity=".25" stroke="#22c55e"/>
-<rect x="410" y="15" width="170" height="45" rx="6" fill="#3b82f6" fill-opacity=".25" stroke="#3b82f6"/>
-<g fill="currentColor" font-size="14" text-anchor="middle"><text x="105" y="43">R — 8 bit</text><text x="300" y="43">G — 8 bit</text><text x="495" y="43">B — 8 bit</text><text x="300" y="82">1 pixel = 24 bit = 3 byte</text></g>
-</svg>
-
-*Ví dụ minh họa một pixel RGB với ba kênh màu 8 bit.*
-
-Nếu mỗi thành phần màu dùng 8 bit:
-
-\[ b_{\mathrm{pixel}}=3\times8=24\text{ bit} \]
-
-Vì một byte bằng 8 bit:
-
-\[ b_{\mathrm{pixel}}=3\text{ byte} \]
-
-Vậy một ảnh RGB chưa nén, độ phân giải 640 × 480, cần:
-
-\[ S_{\mathrm{raw}}=640\times480\times3 \qquad \boxed{S_{\mathrm{raw}}=921600\text{ byte}} \]
-
-Tức là 921.6 kB nếu sử dụng đơn vị thập phân.
-
-**CALCULATED — chưa tính metadata và overhead truyền thông.**
-
-Đây là dữ liệu của chỉ một frame.
-
-## A4. Tại sao phải nén JPEG?
-
-### A4.1. Nếu truyền toàn bộ ảnh RGB chưa nén
-
-Chúng ta vừa tính được kích thước một ảnh RGB:
-
-\[ S_{\mathrm{raw}}=921600\text{ byte} \]
-
-Camera được cấu hình 15 FPS. Vậy lượng dữ liệu ảnh tạo ra trong một giây là:
-
-\[ 921600\times15 =13824000\text{ byte/s} \]
-
-Đổi sang bit/s:
-
-\[ R_{\mathrm{raw}} =13824000\times8 \qquad \boxed{R_{\mathrm{raw}}=110.592\text{ Mb/s}} \]
-
-**CALCULATED — ảnh RGB888 chưa nén, 640 × 480, 15 FPS.**
-
-Chú ý:
-
-- MB/s là megabyte mỗi giây.
-- Mb/s là megabit mỗi giây.
-- Hai đơn vị khác nhau một hệ số 8.
-
-Ngay cả khi giả sử đường truyền có tốc độ 100 Mb/s, lượng dữ liệu ảnh chưa nén trong ví dụ này đã vượt quá khả năng truyền tải, chưa kể các thông tin bổ sung của giao thức.
-
-Do đó, giảm kích thước dữ liệu ảnh là một lựa chọn rất có ích.
-
-### A4.2. JPEG làm gì với ảnh?
-
-**JPEG compression (nén ảnh JPEG)** chuyển dữ liệu ảnh thành một biểu diễn cần ít byte hơn.
-
-JPEG khai thác việc nhiều vùng ảnh chứa thông tin tương tự nhau. Nó cũng có thể giảm độ chính xác của một số thành phần hình ảnh ít quan trọng đối với cảm nhận thị giác.
-
-Về nguyên lý, JPEG thông thường sử dụng một chuỗi xử lý gồm:
-
-```mermaid
-flowchart LR
-  A["Ảnh đầu vào"] --> B["Chuyển đổi biểu diễn màu"] --> C["Chia thành các khối ảnh"] --> D["DCT - biến đổi cosine rời rạc"] --> E["Lượng tử hóa"] --> F["Mã hóa"] --> G["Chuỗi byte JPEG"]
-```
-
-DCT giúp biểu diễn các thành phần không gian của ảnh dưới dạng các hệ số biến đổi.
-
-**Quantization (lượng tử hóa)** làm giảm độ chính xác của các hệ số. Đây là bước quan trọng gây mất thông tin trong JPEG thông thường.
-
-Sau đó, dữ liệu được mã hóa để tạo thành tệp hoặc chuỗi byte JPEG.
-
-Chúng ta không cần tự lập trình JPEG encoder trong môn học này. Sản phẩm sử dụng thư viện có sẵn.
-
-### A4.3. JPEG quality là gì?
-
-Trong sản phẩm, sender có tham số `quality` để điều chỉnh mức chất lượng JPEG.
-
-Một hiểu lầm thường gặp là:
-
-> Quality bằng 75 nghĩa là giữ lại 75% thông tin của ảnh.
-
-Cách hiểu này không đúng.
-
-| Thông số     | Ý nghĩa                                |
-| ------------ | -------------------------------------- |
-| Resolution   | Số pixel trong ảnh                     |
-| FPS          | Số frame trong mỗi giây                |
-| JPEG quality | Tham số điều chỉnh quá trình nén       |
-| JPEG size    | Số byte thực tế sau nén                |
-| AI accuracy  | Mức độ chính xác của kết quả nhận dạng |
-
-Các thông số này có thể ảnh hưởng lẫn nhau, nhưng không đồng nghĩa với nhau.
-
-Hai ảnh có cùng độ phân giải và cùng JPEG quality vẫn có thể có kích thước rất khác nhau.
-
-- **Ảnh có ít chi tiết:** nhiều vùng giống nhau, thường dễ nén hơn.
-- **Ảnh có nhiều chi tiết:** nhiều biến đổi màu và kết cấu, thường cần nhiều byte hơn.
-
-Vì vậy, chúng ta phải đo kích thước JPEG thực tế, thay vì suy ra trực tiếp từ quality.
-
-## A5. Bitrate — tốc độ dữ liệu cần truyền
-
-Sau khi nén ảnh, camera tiếp tục tạo ra các frame. Mỗi frame có một số byte nhất định.
-
-**Bitrate (tốc độ bit)** là lượng bit cần truyền trong mỗi giây.
-
-Nếu kích thước trung bình của một JPEG frame là \(\overline S\) byte và tốc độ tạo ảnh là \(f\) FPS:
-
-\[ \boxed{R_{\mathrm{image}}=8\overline S f} \]
-
-Trong đó:
-
-| Ký hiệu                 | Đại lượng                  | Đơn vị     |
-| ----------------------- | -------------------------- | ---------- |
-| \(\overline S\)         | Kích thước JPEG trung bình | byte/frame |
-| \(f\)                   | Tốc độ tạo ảnh             | frame/s    |
-| \(R_{\mathrm{image}}\)  | Tốc độ dữ liệu ảnh         | bit/s      |
-
-Đây là công thức tính lượng dữ liệu ảnh. Khi tính lưu lượng thật trên đường truyền, chúng ta còn cần tính thêm overhead của các giao thức.
-
-### A5.1. Ví dụ từ kết quả CN-T5
-
-Bảng `hw_tables.md` báo cáo rằng ở cấu hình q30, cột "Mean JPEG bytes/frame" bằng 5650.4 byte.
-
-!!! note "Lưu ý về cột này"
-    Cột này được tính từ cột `bytes` của `sender.csv`, tức tổng byte các RTP packet của frame (gồm 12 B RTP header và header mảnh của mỗi packet). Byte JPEG thuần nhỏ hơn khoảng 100 B. Xem thêm Phần C, mục C8.2.
-
-Với 15 FPS:
-
-\[ R=5650.4\times15\times8 =678048\text{ bit/s} \qquad \boxed{R\approx0.678\text{ Mb/s}} \]
-
-**CALCULATED.**
-
-Bitrate được báo cáo trong thí nghiệm là 0.679 Mb/s, gần với kết quả tính từ kích thước trung bình và FPS danh định.
-
-**MEASURED — CN-T5, q30.**
-
-So sánh với ảnh RGB chưa nén 640 × 480, 15 FPS đã tính ở A4:
-
-\[ R_{\mathrm{raw}}=110.592\text{ Mb/s} \]
-
-Ví dụ này giúp chúng ta hiểu vì sao nén ảnh có thể giảm đáng kể lượng dữ liệu cần truyền.
-
-### A5.2. Interactive image bitrate calculator
+<!-- WIDGET: image-bitrate-calculator -->
 
 <div id="s1a-bitrate">
   <style>
@@ -404,46 +181,23 @@ Ví dụ này giúp chúng ta hiểu vì sao nén ảnh có thể giảm đáng 
   </script>
 </div>
 
-Hãy giữ nguyên kích thước JPEG rồi tăng FPS từ 15 lên 30. Sau đó, đưa FPS về 15 và tăng kích thước JPEG lên gấp đôi.
+Thử tăng FPS hoặc kích thước JPEG gấp đôi; bitrate tăng gấp đôi nếu đại lượng còn lại không đổi. Widget chỉ tính dữ liệu ảnh, chưa cộng header; kích thước mặc định 5650 B là giá trị minh họa gần mức đo, không phải byte JPEG thuần đã đo.
 
-Trong cả hai trường hợp, bitrate ảnh đều tăng gấp đôi. Đây là hai cách khác nhau để làm tăng lượng dữ liệu mà đường truyền phải phục vụ.
+**Nhóm đã đo như thế nào?** CN-T5 thay đổi quality, giữ payload 1200 B trong ba cấu hình q30/q60/q90 và đo lượng dữ liệu gửi.
 
-## A6. Đọc kết quả JPEG quality trong sản phẩm thật
+![CN-T5 — bitrate và kích thước gói](../assets/fig/plots/06_quality_bitrate.png)
 
-Bây giờ chúng ta đã có đủ kiến thức để đọc một kết quả thực nghiệm.
+*MEASURED — CN-T5, mỗi cấu hình quality có 5 lần chạy. Trái: bitrate sender. Phải: histogram kích thước gói nhận trong q30/run1, không phải kích thước toàn bộ frame.*
 
-Trong CN-T5, nhóm thay đổi tham số JPEG quality và đo kích thước ảnh cũng như bitrate.
+| Quality | Byte RTP/frame trung bình | Bitrate sender |
+|---:|---:|---:|
+| 30 | 5650.4 | 0.679 Mb/s |
+| 60 | 5777.2 | 0.694 Mb/s |
+| 90 | 10537.4 | 1.266 Mb/s |
 
-![CN-T5 — bitrate theo JPEG quality](../assets/fig/plots/06_quality_bitrate.png)
+Cột byte/frame trong `hw_tables.md` mang tên “Mean JPEG bytes/frame”, nhưng được tính từ tổng byte RTP trong `sender.csv`, gồm cả header RTP và header mảnh. Bitrate sender cũng không phải toàn bộ lưu lượng Ethernet trên dây.
 
-**Nguồn:** `fig/plots/06_quality_bitrate.png`.
-
-Hình bên trái là biểu đồ cột của ba cấu hình quality.
-
-- Trục ngang: giá trị JPEG quality.
-- Trục đứng: bitrate bên gửi, đơn vị Mb/s.
-
-Hình bên phải là histogram (biểu đồ phân bố tần suất) của kích thước các gói nhận được trong một lần chạy q30. Nó không phải biểu đồ kích thước của toàn bộ ảnh JPEG.
-
-### A6.1. Các số liệu thực tế
-
-| Quality | Byte RTP trung bình/frame | Bitrate    |
-| ------- | ------------------------- | ---------- |
-| 30      | 5650.4 B                  | 0.679 Mb/s |
-| 60      | 5777.2 B                  | 0.694 Mb/s |
-| 90      | 10537.4 B                 | 1.266 Mb/s |
-
-**MEASURED — CN-T5, 5 lần chạy trên mỗi cấu hình.**
-
-Hãy quan sát hai trường hợp quality 30 và quality 60.
-
-Quality tăng gấp đôi, nhưng bitrate chỉ tăng từ 0.679 lên 0.694 Mb/s. Trong khi đó, khi tăng quality từ 60 lên 90, bitrate tăng mạnh hơn nhiều.
-
-Điều này chứng minh rằng trong tập thí nghiệm này, **quan hệ giữa JPEG quality và bitrate không tuyến tính**.
-
-Chúng ta không thể giả sử tăng quality thêm 10 đơn vị luôn làm kích thước ảnh tăng một lượng cố định.
-
-### A6.2. Interactive measured quality comparison
+<!-- WIDGET: measured-quality-comparison -->
 
 <div id="s1a-quality">
   <style>
@@ -493,383 +247,74 @@ Chúng ta không thể giả sử tăng quality thêm 10 đơn vị luôn làm k
   </script>
 </div>
 
-Hãy chuyển từ Q30 sang Q90.
+Nhìn q30 → q60: quality tăng gấp đôi nhưng bitrate chỉ tăng nhẹ. q90 cần nhiều byte và nhiều gói hơn. So với 110.592 Mb/s của RGB chưa nén trong ví dụ 640 × 480, 15 FPS, mức đo 0.679–1.266 Mb/s cho thấy lợi ích lớn của việc nén. Hai đại lượng khác nhau về overhead; đây là so sánh minh họa, không phải tỷ số nén chính xác hay phép đo tốc độ đường Ethernet.
 
-Bạn sẽ thấy không chỉ bitrate tăng, mà số packet cần thiết cho mỗi ảnh cũng tăng. Đây là tiền đề cho phần mất gói và điều khiển bitrate ở Session 2.
+**Kết luận:** Quality là một tham số điều khiển lượng dữ liệu, nhưng quan hệ không tuyến tính trong tập đo này. CN-T5 chưa đo độ chính xác AI hay chất lượng hình ảnh cảm nhận, cũng chưa chứng minh ABR vòng kín trên phần cứng. Không thể kết luận q30 luôn tốt nhất.
 
-### A6.3. Điều gì chưa được chứng minh?
+## A4. Không có camera thật thì kiểm thử bằng cách nào?
 
-Thí nghiệm trên đo sự thay đổi kích thước JPEG và bitrate. Nó không đo trực tiếp:
+Sender chỉ cần một frame JPEG và thông tin nhận dạng. Vì vậy nhóm tách nguồn ảnh khỏi phần truyền thông (source abstraction).
 
-- Mức suy giảm chất lượng hình ảnh đối với người quan sát.
-- Độ chính xác phân loại của mô hình AI.
-- Mức quality tối ưu cho mọi cảnh quay.
-- Hiệu quả của điều khiển bitrate vòng kín trên phần cứng.
+| Nguồn (`sources.py`) | Dữ liệu đầu vào | Nén lại tại nguồn |
+|---|---|---|
+| `synthetic` | Ảnh kiểm thử do Pillow tạo | Có |
+| `jpegdir:` | File JPEG có sẵn | Không |
+| `mjpeg-pipe` | Luồng JPEG nối tiếp | Không |
+| `shm:` | Ảnh RGB từ giao diện camera | Có |
 
-Vì vậy, không thể kết luận rằng giảm quality luôn tốt hơn. Chúng ta đang đánh đổi lượng dữ liệu cần truyền với lượng thông tin hình ảnh được giữ lại.
+![Ba ảnh kiểm thử từ SyntheticSource](../assets/fig/plots/cn1a_synthetic_source_samples.png)
 
-## A7. Nguồn ảnh trong sản phẩm thật
+*SOURCE-derived — ảnh minh họa được tạo bằng chính `SyntheticSource`, quality 75; không phải ảnh camera trong một lần đo CN-T2/T5. Đường đen và số frame thay đổi; kích thước JPEG cũng thay đổi.*
 
-### A7.1. Có bắt buộc phải sử dụng camera thật không?
+Các nguồn trả về cùng một cấu trúc `CapturedFrame`: `frame_id` (mã ảnh), `jpeg` (chuỗi byte), `t_capture_mono_ns` (thời điểm lấy ảnh trên monotonic clock, ns) và `quality` (nếu biết). Frame ID khác RTP sequence number của từng gói. Với `shm:`, timestamp này là lúc chương trình lấy được bản sao ảnh hợp lệ, không phải thời điểm cảm biến bắt đầu phơi sáng.
 
-Không.
+Bên nhận cũng có ba chế độ AI: **off** (không inference), **synthetic** (giả lập thời gian phục vụ), **ONNX** (chạy MobileNetV2 thật bằng ONNX Runtime). Synthetic source và synthetic inference độc lập với nhau. Dùng ảnh kiểm thử vẫn có thể gửi UDP thật; dùng AI synthetic không chứng minh hiệu năng mạng neural thật.
 
-Mục tiêu của sender là nhận được một ảnh JPEG và truyền nó qua mạng. Nếu chúng ta chưa có camera, vẫn có thể tạo ảnh bằng một chương trình hoặc đọc ảnh từ thư mục. Điều quan trọng là sender nhận được dữ liệu có định dạng phù hợp.
+??? info "Đọc thêm: chi tiết nguồn ảnh, JPEG và mã nguồn"
 
-Cách thiết kế này được gọi là **source abstraction (trừu tượng hóa nguồn dữ liệu)**. Nó giúp phần truyền thông không phải thay đổi toàn bộ logic mỗi khi chúng ta thay nguồn ảnh.
+    - JPEG: biến đổi màu, chia khối, DCT, lượng tử hóa, mã hóa. Lượng tử hóa làm mất thông tin; nhóm dùng encoder có sẵn.
+    - `jpegdir:` đọc các file theo thứ tự rồi quay vòng, giữ nguyên byte JPEG; `mjpeg-pipe` tách ảnh theo marker SOI `FF D8` và EOI `FF D9` trong luồng đầu vào của dự án.
+    - `ShmSource.read()` chọn frame chưa đọc, sao chép dữ liệu đã kiểm tra, lấy timestamp rồi nén JPEG.
+    - `_SyntheticModel` dùng `time.sleep(service_ms / 1000)` để đại diện thời gian phục vụ, không tái tạo mức tranh chấp CPU/bộ nhớ của ONNX.
 
-### A7.2. Synthetic source
+    | File (dưới `cn/rtp/rtp/`) | Vai trò |
+    |---|---|
+    | `sources.py`, `sender.py` | Tạo/đọc ảnh, điều khiển gửi |
+    | `packet.py`, `payload.py` | Biểu diễn gói, chia/ghép mảnh |
+    | `receiver.py`, `rxstats.py`, `playout.py` | Nhận, thống kê, thời hạn |
+    | `rtcp.py`, `abr.py` | Phản hồi và điều chỉnh bitrate |
+    | `edge_ai.py`, `telemetry.py` | Xử lý AI và giám sát |
 
-`synthetic` là nguồn tạo ảnh kiểm thử bằng chương trình.
+    SOURCE — [repository edge-ai-video-runtime](https://github.com/KaiserRichard/edge-ai-video-runtime). Không cần đọc hết code ở phần này.
 
-Trong mã thực tế, thư viện Pillow tạo các dải màu, một đường chuyển động và số thứ tự frame. Sau đó, chương trình nén ảnh thành JPEG.
+## A5. Baseline CN-T2: Hệ thống hoạt động tốt đến đâu?
 
-```mermaid
-flowchart LR
-  A["Pillow vẽ dải màu"] --> B["Vẽ đường chuyển động"] --> C["Ghi số thứ tự frame"] --> D["Nén JPEG"] --> E["CapturedFrame"]
-```
+Trước khi tạo mất gói hoặc quá tải, ta cần một cấu hình tham chiếu (baseline). CN-T2 dùng Ethernet, 640 × 480, quality 75, 15 FPS, 5 lần chạy, không cấu hình mất gói chủ động.
 
-*Sơ đồ minh họa theo thuật toán trong sources.py, không phải ảnh chụp từ lần chạy thật.*
+| Chỉ số | Kết quả |
+|---|---:|
+| Packet loss | 0% |
+| Frame đúng hạn | 100% |
+| Số packet/frame trung bình | 6.080 |
+| Jitter | 0.14 ms |
+| Capture-to-AI P50 / P95 | 66.62 / 72.20 ms |
+| Kết quả AI mỗi giây | 15.01 |
 
-Đường chuyển động và số frame giúp chúng ta quan sát sự thay đổi giữa các ảnh liên tiếp.
+*MEASURED — `hw_tables.md`, CN-T2. Các giá trị tổng hợp từ 5 lần chạy, không phải cam kết cho từng frame.*
 
-Synthetic source không phải là ảnh được tạo bởi AI. Nó cũng không phải mô phỏng toàn bộ hệ thống mạng.
+P50 là trung vị; P95 là ngưỡng mà khoảng 95% mẫu không vượt quá. Capture-to-AI ở đây đo từ lúc nguồn lấy ảnh đến lúc sender nhận lại kết quả AI trên cùng đồng hồ sender; nó gồm cả đường đi, xử lý và đường về, **không phải riêng thời gian inference**.
 
-Các ảnh được tạo vẫn là chuỗi byte JPEG thật. Sender vẫn chia dữ liệu và gửi packet thật thông qua socket. Do đó, nguồn synthetic rất hữu ích khi kiểm thử phần truyền thông mà chưa cần camera.
+![RTP metadata và bước timestamp](../assets/fig/plots/01_rtp_metadata.png)
 
-### A7.3. JPEG directory
+*MEASURED — hình gốc từ hai lần chạy riêng: CN-T3/loss5/run1 (trái) và CN-T2/run1 (phải).*
 
-`jpegdir:` đọc các ảnh `.jpg` hoặc `.jpeg` có sẵn trong thư mục. Chương trình lần lượt đọc các file theo thứ tự đã sắp xếp và quay vòng khi hết danh sách.
+Nhìn bên phải: clock RTP 90 kHz, 15 FPS thì bước danh định là \(90000/15=6000\) tick. Các bước timestamp tập trung quanh mốc 6000, phù hợp với nhịp gửi danh định trong lần chạy này. Đây không phải phép đo thời điểm phơi sáng hay jitter một chiều. Bên trái minh họa sáu gói thuộc một frame, cùng timestamp; gói cuối có marker. Phần B sẽ giải thích header chi tiết.
 
-```mermaid
-flowchart LR
-  J1["Ảnh JPEG 1"] --> S["Nguồn đọc ảnh"]
-  J2["Ảnh JPEG 2"] --> S
-  J3["Ảnh JPEG 3"] --> S
-  S --> T["RTP Sender"]
-```
+**Kết luận:** Hệ thống hoạt động tốt trong baseline khảo sát. Nhưng nếu mất một gói thì cả ảnh có thể không ghép được; nếu đủ gói nhưng đến muộn, ảnh cũng có thể không còn hữu ích. Ta cần nghiên cứu tiếp các điều kiện mạng xấu hơn, không suy rộng 100% đúng hạn cho mọi đường truyền.
 
-Ưu điểm của phương pháp này là có thể chuẩn bị trước một tập dữ liệu ảnh. Khi kiểm thử nhiều cấu hình mạng, chúng ta có thể sử dụng lại cùng tập ảnh để giảm sự khác biệt do nội dung hình ảnh.
+## A6. Kiểm tra hiểu bài và chuẩn bị bảo vệ
 
-Một chi tiết trong implementation: nguồn này giữ nguyên các byte JPEG trong file, không tự động nén lại ảnh theo quality.
-
-### A7.4. MJPEG pipe
-
-**MJPEG (Motion JPEG)** trong trường hợp này là một luồng chứa nhiều ảnh JPEG nối tiếp nhau. Mỗi ảnh có phần đánh dấu bắt đầu và kết thúc.
-
-<svg viewBox="0 0 600 80" role="img" aria-label="Luồng MJPEG gồm các ảnh nối tiếp giữa marker SOI và EOI" style="width:100%;max-width:600px;height:auto;color:inherit">
-<g stroke="currentColor" fill="none"><rect x="10" y="15" width="285" height="40" rx="5"/><rect x="305" y="15" width="285" height="40" rx="5"/></g>
-<g fill="#14b8a6" fill-opacity=".3" stroke="#14b8a6"><rect x="10" y="15" width="60" height="40"/><rect x="235" y="15" width="60" height="40"/><rect x="305" y="15" width="60" height="40"/><rect x="530" y="15" width="60" height="40"/></g>
-<g fill="currentColor" font-size="12" text-anchor="middle"><text x="40" y="39">SOI</text><text x="152" y="39">Ảnh JPEG 1</text><text x="265" y="39">EOI</text><text x="335" y="39">SOI</text><text x="447" y="39">Ảnh JPEG 2</text><text x="560" y="39">EOI</text><text x="300" y="74">SOI = FF D8 · EOI = FF D9</text></g>
-</svg>
-
-**SOURCE — `MjpegPipeSource.read()` trong `sources.py`:**
-
-- SOI — Start of Image: đánh dấu bắt đầu ảnh.
-- EOI — End of Image: đánh dấu kết thúc ảnh.
-
-Nguồn `mjpeg-pipe` trong sản phẩm tích lũy byte và tìm các marker để tách từng ảnh JPEG khỏi luồng đầu vào.
-
-Cần hiểu đây là cơ chế đơn giản của nguồn ảnh trong dự án, không phải bài giảng đầy đủ về mọi trường hợp phân tích định dạng JPEG.
-
-### A7.5. Camera thật — `shm:`
-
-Khi sử dụng camera gắn trên Raspberry Pi, chương trình có thể đọc dữ liệu ảnh RGB từ giao diện camera đã cung cấp.
-
-Mã nguồn `ShmSource.read()` thực hiện các bước:
-
-1. Tìm frame mới chưa đọc.
-2. Sao chép dữ liệu ảnh hợp lệ.
-3. Ghi nhận thời điểm lấy được dữ liệu.
-4. Chuyển dữ liệu RGB thành JPEG.
-5. Trả kết quả dưới dạng `CapturedFrame`.
-
-Khác với nguồn synthetic, nguồn này phụ thuộc vào camera và thư viện đọc ảnh thật.
-
-### A7.6. So sánh bốn nguồn
-
-| Nguồn        | Cần camera                      | Ảnh đầu vào             | Nén JPEG tại nguồn này |
-| ------------ | ------------------------------- | ----------------------- | ---------------------- |
-| `synthetic`  | Không                           | Ảnh do chương trình tạo | Có                     |
-| `jpegdir:`   | Không                           | File JPEG               | Không                  |
-| `mjpeg-pipe` | Tùy thiết bị tạo luồng          | Luồng JPEG              | Không                  |
-| `shm:`       | Có camera đang cung cấp dữ liệu | RGB                     | Có                     |
-
-**SOURCE — `cn/rtp/rtp/sources.py`.**
-
-Dù nguồn ảnh khác nhau, dữ liệu sau khi được chuẩn bị đều có thể chuyển cho sender.
-
-## A8. CapturedFrame — dữ liệu thực tế mà sender nhận
-
-Chúng ta vừa thấy bốn nguồn ảnh khác nhau. Bây giờ hãy tìm hiểu định dạng chung mà chúng trả về.
-
-Đây là đoạn code thật trong `cn/rtp/rtp/sources.py`:
-
-```python
-@dataclass(frozen=True)
-class CapturedFrame:
-    frame_id: int
-    jpeg: bytes
-    t_capture_mono_ns: int
-    quality: int | None = None
-```
-
-Không cần học cú pháp Python của `dataclass`. Hãy xem `CapturedFrame` như một hộp chứa bốn thông tin.
-
-| Trường              | Ví dụ minh họa         |
-| ------------------- | ---------------------- |
-| `frame_id`          | 17                     |
-| `jpeg`              | 6000 byte dữ liệu JPEG |
-| `t_capture_mono_ns` | 1000000000             |
-| `quality`           | 75                     |
-
-*Ví dụ minh họa các giá trị trong một đối tượng CapturedFrame.*
-
-### A8.1. Frame ID
-
-`frame_id` là số nhận dạng của ảnh. Ví dụ: Frame 15, Frame 16, Frame 17.
-
-Nó giúp bên gửi và bên nhận theo dõi ảnh đang được xử lý.
-
-Frame ID không phải số thứ tự của từng packet. Một frame có thể được chia thành nhiều packet. Vì vậy, trong Phần B chúng ta sẽ học thêm RTP sequence number.
-
-### A8.2. JPEG bytes
-
-`jpeg` chứa toàn bộ chuỗi byte của ảnh JPEG.
-
-Sender không cần hiểu vật thể trong ảnh là gì. Nó chỉ cần biết dữ liệu ảnh, kích thước dữ liệu và cách chia dữ liệu thành các packet phù hợp.
-
-Đây là sự tách biệt giữa nhiệm vụ truyền thông và nhiệm vụ nhận dạng ảnh.
-
-### A8.3. Capture timestamp
-
-`t_capture_mono_ns` là thời điểm lấy ảnh, được biểu diễn bằng nanosecond theo monotonic clock (đồng hồ đơn điệu).
-
-Một đồng hồ như vậy thích hợp để đo khoảng thời gian vì không phụ thuộc vào việc người dùng chỉnh giờ hiển thị trên máy tính.
-
-Ví dụ minh họa:
-
-\[ t_{\mathrm{capture}}=1.000\text{ s} \qquad t_{\mathrm{result}}=1.150\text{ s} \]
-
-Nếu hai giá trị được ghi trên cùng đồng hồ:
-
-\[ T_{\mathrm{latency}} =t_{\mathrm{result}}-t_{\mathrm{capture}} =0.150\text{ s}=150\text{ ms} \]
-
-**CALCULATED — ví dụ minh họa.**
-
-Chú ý quan trọng: trong nguồn `shm:`, capture timestamp là thời điểm chương trình lấy được bản sao ảnh đã kiểm tra hợp lệ, không phải timestamp phần cứng chính xác tại thời điểm cảm biến bắt đầu phơi sáng.
-
-Do đó, phải hiểu điểm bắt đầu của phép đo trước khi diễn giải latency.
-
-### A8.4. Quality
-
-`quality` lưu tham số chất lượng JPEG nếu nguồn có thông tin này.
-
-Đối với một ảnh đã tồn tại sẵn trong thư mục, chương trình có thể không biết tham số quality ban đầu. Vì vậy, trường này có thể không có giá trị.
-
-## A9. Đường đi của một frame từ đầu đến cuối
-
-Bây giờ hãy kết nối toàn bộ các kiến thức đã học. Giả sử Raspberry Pi đã lấy được một frame JPEG. Điều gì xảy ra tiếp theo?
-
-### A9.1. Sender nhận ảnh
-
-Sender nhận `CapturedFrame` từ nguồn ảnh. Nó biết:
-
-- Ảnh nào đang được truyền.
-- Ảnh chứa bao nhiêu byte.
-- Thời điểm lấy ảnh.
-- Tham số quality nếu có.
-
-Ảnh vẫn còn nguyên vẹn tại bước này.
-
-### A9.2. Chia ảnh thành packet
-
-Một ảnh JPEG có thể lớn hơn kích thước dữ liệu phù hợp cho một packet. Sender phải chia ảnh thành nhiều phần nhỏ.
-
-![Sơ đồ khái niệm về packetization](../assets/img/cn_packetization.jpg)
-
-*Sơ đồ khái niệm về packetization (chia dữ liệu thành gói).*
-
-Sender bổ sung thông tin nhận dạng để receiver biết mỗi packet thuộc ảnh nào. Chúng ta sẽ phân tích các trường header và cách tính chính xác số packet trong Phần B.
-
-### A9.3. Gửi dữ liệu qua mạng
-
-Sản phẩm sử dụng UDP để gửi dữ liệu.
-
-**UDP (User Datagram Protocol)** là giao thức vận chuyển các datagram — đơn vị dữ liệu được gửi riêng biệt giữa hai đầu.
-
-UDP không tự đảm bảo tất cả packet sẽ đến đích, đến đúng thứ tự hay được truyền lại khi mất. Bởi vậy, receiver cần có cơ chế nhận dạng và theo dõi các phần của ảnh.
-
-### A9.4. Receiver nhận và ghép ảnh
-
-Receiver nhận từng packet qua mạng. Nếu đã nhận đủ các phần cần thiết và dữ liệu hợp lệ, nó có thể tái tạo chuỗi byte JPEG.
-
-Nếu mất một phần bắt buộc, việc nhận được những phần còn lại không đủ để khẳng định ảnh đã hoàn chỉnh.
-
-Hình thành một ảnh hoàn chỉnh từ các phần dữ liệu được gọi là **reassembly (ghép lại dữ liệu)**.
-
-### A9.5. Đưa ảnh vào AI
-
-Khi ảnh đủ điều kiện sử dụng, hệ thống có thể chuyển nó vào mô hình AI. AI nhận ảnh làm đầu vào và trả về một kết quả, chẳng hạn mã lớp nhận dạng và độ tin cậy.
-
-Thời điểm nhận được kết quả có thể muộn hơn thời điểm camera lấy ảnh. Đây là nguyên nhân khiến latency và freshness trở thành các thông số quan trọng.
-
-### A9.6. Phản hồi và giám sát
-
-Receiver có thể gửi một báo cáo ngược về sender. Báo cáo giúp bên gửi biết tình trạng tiếp nhận dữ liệu. Giao thức được sử dụng cho mục đích này là RTCP — RTP Control Protocol.
-
-Ngoài ra, hai đầu có thể gửi **telemetry (dữ liệu giám sát)** cho dashboard để hiển thị trạng thái, thông số mạng và kết quả xử lý.
-
-Dashboard không phải thành phần bắt buộc quyết định dữ liệu ảnh nào được nhận hay loại bỏ.
-
-## A10. Ba chế độ AI trong sản phẩm
-
-Một hệ thống truyền ảnh không nhất thiết luôn chạy mô hình AI thật. Mục tiêu kiểm thử có thể khác nhau giữa các lần chạy.
-
-| Chế độ           | Ý nghĩa |
-| ---------------- | ------- |
-| **AI off**       | Receiver thực hiện nhiệm vụ nhận ảnh và các cơ chế truyền thông, không chạy suy luận AI. |
-| **AI synthetic** | Tạo tải xử lý kiểm thử với thời gian phục vụ được cấu hình, không thực hiện nhận dạng bằng mạng neural thật. |
-| **AI ONNX**      | Chạy mô hình MobileNetV2 thật bằng ONNX Runtime để phân loại ảnh. |
-
-### A10.1. Tại sao phải có synthetic inference?
-
-Giả sử mục tiêu của chúng ta là nghiên cứu việc máy tính xử lý ảnh chậm hơn tốc độ ảnh đến. Chúng ta muốn kiểm soát thời gian xử lý của mỗi ảnh.
-
-Nếu chạy một mô hình AI thật, thời gian xử lý có thể biến động theo tài nguyên máy tính và các điều kiện khác. Synthetic inference giúp tạo một workload (tải công việc) dễ kiểm soát hơn.
-
-Trong mã nguồn thực tế, `_SyntheticModel` sử dụng `time.sleep()` với thời gian phục vụ được cấu hình.
-
-```python
-time.sleep(self.service_ms / 1000)
-```
-
-Điều đó có nghĩa là chế độ này tạo ra thời gian chờ để đại diện cho quá trình phục vụ ảnh. Nó không tái tạo đầy đủ mức sử dụng CPU hay bộ nhớ của mô hình neural thật.
-
-### A10.2. Synthetic source và synthetic inference khác nhau thế nào?
-
-Đây là hai khái niệm rất dễ nhầm.
-
-| Khái niệm           | Thay thế thành phần nào? |
-| ------------------- | ------------------------ |
-| Synthetic source    | Nguồn tạo ảnh            |
-| Synthetic inference | Quá trình nhận dạng ảnh  |
-
-Chúng có thể được lựa chọn độc lập.
-
-| Nguồn ảnh        | AI           | Dùng để                                    |
-| ---------------- | ------------ | ------------------------------------------ |
-| Camera thật      | AI thật      | Đường truyền và quá trình nhận dạng thật   |
-| Camera thật      | AI synthetic | Kiểm thử ảnh thật và tải phục vụ giả lập   |
-| Synthetic source | AI thật      | Truyền ảnh kiểm thử vào mô hình thật       |
-| Synthetic source | AI synthetic | Kiểm thử truyền thông và thời gian phục vụ |
-
-Cả bốn cấu hình đều có thể sử dụng chương trình truyền thông thật. Chúng chỉ khác nhau ở cách tạo ảnh và cách xử lý ảnh.
-
-Điều này rất quan trọng khi chúng ta đọc các kết quả thực nghiệm sau này. Một phép đo sử dụng synthetic inference không thể tự chứng minh rằng mô hình AI thật chạy nhanh hơn hay chính xác hơn.
-
-## A11. Cấu trúc mã nguồn của sản phẩm
-
-Sau khi đã hiểu đường đi của dữ liệu, chúng ta mới cần nhìn vào các file.
-
-| File trong repository     | Nhiệm vụ                      |
-| ------------------------- | ----------------------------- |
-| `cn/rtp/rtp/sources.py`   | Tạo hoặc đọc ảnh              |
-| `cn/rtp/rtp/sender.py`    | Điều khiển quá trình gửi      |
-| `cn/rtp/rtp/packet.py`    | Biểu diễn RTP packet          |
-| `cn/rtp/rtp/payload.py`   | Chia và ghép dữ liệu ảnh      |
-| `cn/rtp/rtp/receiver.py`  | Điều khiển quá trình nhận     |
-| `cn/rtp/rtp/rxstats.py`   | Thống kê packet nhận          |
-| `cn/rtp/rtp/playout.py`   | Quản lý thời điểm sử dụng ảnh |
-| `cn/rtp/rtp/rtcp.py`      | Tạo và đọc báo cáo RTCP       |
-| `cn/rtp/rtp/edge_ai.py`   | Xử lý AI                      |
-| `cn/rtp/rtp/abr.py`       | Điều chỉnh bitrate            |
-| `cn/rtp/rtp/telemetry.py` | Gửi dữ liệu giám sát          |
-| `dashboard/`              | Hiển thị và phát lại dữ liệu  |
-
-**SOURCE — [repo edge-ai-video-runtime](https://github.com/KaiserRichard/edge-ai-video-runtime).**
-
-Không cần mở tất cả các file cùng lúc. Trong Phần A, chỉ cần hiểu `sources.py`, `sender.py`, `receiver.py` và vai trò của `edge_ai.py`. Khi học từng cơ chế trong Phần B, chúng ta sẽ quay lại đúng file tương ứng.
-
-## A12. Bằng chứng đầu tiên — CN-T2
-
-Trước khi đánh giá các cải tiến, nhóm cần biết hệ thống hoạt động như thế nào trong một điều kiện mạng cơ sở. Điều kiện này được gọi là **baseline (cấu hình tham chiếu)**.
-
-CN-T2 là thí nghiệm baseline sử dụng Ethernet.
-
-### A12.1. Cấu hình
-
-| Thông số                       | Giá trị   |
-| ------------------------------ | --------- |
-| Kết nối                        | Ethernet  |
-| Độ phân giải                   | 640 × 480 |
-| JPEG quality                   | 75        |
-| Frame rate                     | 15 FPS    |
-| Số lần chạy                    | 5         |
-| Mất gói chủ động được cấu hình | Không     |
-
-**SOURCE — cấu hình CN-T2 trong bảng kết quả phần cứng.**
-
-### A12.2. Kết quả thực tế
-
-| Chỉ số              | Kết quả  | Ý nghĩa                         |
-| ------------------- | -------- | ------------------------------- |
-| Packet loss         | 0%       | Không ghi nhận mất packet       |
-| On-time frame ratio | 100%     | Tỷ lệ frame đúng hạn            |
-| Mean packet count   | 6.080    | Packet trên mỗi frame           |
-| Jitter              | 0.14 ms  | Chỉ số biến thiên thời gian đến |
-| Capture-to-AI P50   | 66.62 ms |                                 |
-| Capture-to-AI P95   | 72.20 ms |                                 |
-| AI results/s        | 15.01    |                                 |
-
-**MEASURED — CN-T2, kết quả tổng hợp từ năm lần chạy.**
-
-P50 là trung vị của các mẫu thời gian. P95 cho biết ngưỡng thời gian mà khoảng 95% mẫu không vượt quá.
-
-Chúng ta sẽ học chi tiết ý nghĩa và giới hạn của các phép đo thời gian trong những phần tiếp theo.
-
-### A12.3. Số packet/frame bằng 6.080 nghĩa là gì?
-
-Không thể chia một frame cụ thể thành 6.08 packet. Packet count của từng frame phải là số nguyên. Tuy nhiên, giá trị trung bình trên nhiều frame hoàn toàn có thể là số thập phân.
-
-\[ \overline N =\frac{\text{Tổng số packet}}{\text{Tổng số frame}} \]
-
-Ví dụ minh họa:
-
-| Frame   | Số packet |
-| ------- | --------- |
-| Frame A | 5         |
-| Frame B | 6         |
-| Frame C | 7         |
-| Frame D | 7         |
-
-\[ \overline N=\frac{5+6+7+7}{4}=6.25 \]
-
-Trong CN-T2, giá trị trung bình được đo là 6.080.
-
-Session 2 sẽ sử dụng số liệu này để xây dựng nguồn frame thống kê cho mô hình SimEvents. Điều đó không có nghĩa camera thật chỉ tạo ra hai loại ảnh. Chúng ta sẽ phân biệt rõ kết quả đo và giả thiết mô hình hóa.
-
-### A12.4. CN-T2 chứng minh được điều gì?
-
-CN-T2 cung cấp bằng chứng rằng hệ thống truyền và nhận ảnh hoạt động tốt trong điều kiện Ethernet baseline đã khảo sát.
-
-Nó không chứng minh rằng hệ thống sẽ tiếp tục có tỷ lệ frame đúng hạn 100% trong mọi điều kiện mạng.
-
-Để tìm hiểu khả năng chịu mất gói, biến động trễ và tình trạng quá tải, nhóm thực hiện các thí nghiệm tiếp theo.
-
-## A13. Tổng kết kiến thức Phần A
-
-Ba công thức cần hiểu trong phần này là:
-
-\[ \boxed{T_f=\frac{1}{f}} \qquad \boxed{S_{\mathrm{RGB888}}=WH\times3} \qquad \boxed{R_{\mathrm{image}}=8\overline S f} \]
-
-Hãy nhớ mối quan hệ sau:
-
-Camera tạo ra frame. JPEG làm giảm lượng dữ liệu của frame. Sender chia dữ liệu thành các packet để truyền qua mạng. Receiver nhận và ghép lại ảnh. Sau đó ảnh mới được đưa vào quá trình xử lý.
-
-Trong Phần B, chúng ta sẽ tập trung vào những gì xảy ra giữa sender và receiver.
-
-## A14. Kiểm tra hiểu bài
+Hãy nhớ ba quan hệ: chu kỳ = 1/FPS; dữ liệu RGB888 = rộng × cao × 3 byte; bitrate ảnh = 8 × byte/frame × FPS. Quan trọng hơn là giải thích được **vì sao nhóm dùng JPEG, vì sao nguồn ảnh tách khỏi sender, và baseline chứng minh được đến đâu**.
 
 <div class="quiz" markdown>
 <p class="quiz-q">Camera được cấu hình 15 FPS. Chu kỳ danh định giữa hai frame là bao nhiêu?</p>
@@ -949,16 +394,16 @@ Packet count của từng frame là số nguyên. Giá trị trung bình của n
 </div>
 </div>
 
-## A15. Câu thầy có thể hỏi
+??? question "Thầy hỏi: Tại sao nhóm dùng JPEG thay vì RGB chưa nén?"
 
-??? question "Tại sao nhóm sử dụng JPEG thay vì truyền ảnh RGB chưa nén?"
+    Dạ, ở 640 × 480, 15 FPS, RGB888 cần khoảng 110.6 Mb/s chỉ tính dữ liệu ảnh. Trong CN-T5, bitrate RTP sender đo được với JPEG chỉ khoảng 0.679–1.266 Mb/s. Nén giúp giảm tải truyền thông; đổi lại có thể mất thông tin ảnh. Nhóm chưa đo độ chính xác AI theo quality và không khẳng định link Ethernet thực tế chỉ có 100 Mb/s.
 
-    Ảnh RGB chưa nén có kích thước rất lớn. Với 640 × 480, ba byte mỗi pixel và 15 FPS, bitrate ảnh chưa nén khoảng 110.6 Mb/s. JPEG giúp giảm lượng dữ liệu cần truyền, nhưng có sự đánh đổi về chất lượng hình ảnh.
+??? question "Thầy hỏi: Không có camera thật thì có kiểm thử mạng được không?"
 
-??? question "Không có camera thật thì nhóm có kiểm thử được sản phẩm không?"
+    Dạ có. Synthetic source tạo JPEG thật rồi sender vẫn chia gói và gửi UDP thật. Ta kiểm thử được phần truyền thông nhưng chưa xác nhận hoạt động hay timing của camera vật lý. Nếu dùng synthetic inference, ta cũng chưa xác nhận tốc độ AI thật.
 
-    Dạ có. Nhóm có thể dùng synthetic source hoặc đọc các ảnh JPEG đã có. Sender vẫn chia packet và truyền qua mạng bằng giao thức thật. Tuy nhiên, phép thử không xác nhận hoạt động hay timing của camera vật lý.
+??? question "Thầy hỏi: Baseline không mất gói thì cần thí nghiệm thêm làm gì?"
 
-??? question "Tăng JPEG quality từ 30 lên 60 có làm bitrate tăng gấp đôi không?"
+    Dạ, CN-T2 chỉ khảo sát một điều kiện Ethernet. Khi mất gói, jitter hoặc tốc độ xử lý không theo kịp, frame có thể thiếu mảnh, trễ hạn hoặc trở nên cũ. Các phép thử tiếp theo tách từng yếu tố để đánh giá cơ chế cải tiến.
 
-    Dạ không. Trong CN-T5, bitrate đo được chỉ tăng từ 0.679 lên 0.694 Mb/s. Quan hệ giữa quality và kích thước JPEG không tuyến tính, đồng thời phụ thuộc nội dung ảnh.
+**Tiếp theo:** [Phần B — RTP, RTCP, receiver và inference](01-B-cn-mechanisms.md): một frame JPEG được chia gói như thế nào và vì sao mất gói có thể làm mất cả ảnh?
