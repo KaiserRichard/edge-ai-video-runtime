@@ -6,248 +6,43 @@ part: B
 ---
 # Session 1 — Phần B. Từ gói tin RTP đến kết quả AI
 
-**Thời gian học dự kiến:** 90–120 phút.
+**Lộ trình chính: 25–30 phút (ước tính)**, gồm ba widget chính và một câu kiểm tra sau mỗi cơ chế. Các phần mở rộng, toàn bộ quiz và luyện bảo vệ có thể học sau.
 
-Trong Phần A, chúng ta đã hiểu camera tạo ảnh, JPEG giảm kích thước dữ liệu và Raspberry Pi chuẩn bị ảnh để truyền qua mạng.
-
-Bây giờ, chúng ta sẽ đi theo một ảnh JPEG từ bên gửi đến bên nhận, tìm hiểu những vấn đề xảy ra trong quá trình truyền và cách hệ thống giải quyết chúng.
-
-```mermaid
-flowchart TB
-  B1["B1. UDP hay TCP"] --> B2["B2. RTP header"] --> B3["B3. Chia ảnh thành packet"] --> B5["B5. Ghép ảnh ở receiver"]
-  B5 --> B6["B6. Jitter"] --> B7["B7. Playout buffer"] --> B8["B8. RTCP Receiver Report"]
-  B8 --> B10["B9–B10. Hàng đợi FIFO và latest-value"] --> B11["B11. Latency và AoI"] --> B12["B12. Kết quả CN-T7"]
-```
-
-*Bản đồ kiến thức của Session 1B. Chúng ta sẽ lần lượt học từng khối từ trên xuống dưới.*
-
-## B1. Vì sao sử dụng UDP thay vì TCP?
-
-### B1.1. Vấn đề khi truyền video theo thời gian thực
-
-Giả sử camera đang quan sát một chiếc xe di chuyển. Camera tạo ra các frame liên tiếp:
-
-- Frame 1: chiếc xe ở vị trí ban đầu.
-- Frame 2: chiếc xe đã di chuyển.
-- Frame 3: chiếc xe tiếp tục tiến về phía trước.
-
-Nếu dữ liệu của frame 1 bị mất, chúng ta có hai lựa chọn.
-
-Một là chờ truyền lại frame 1 cho đến khi nhận được đầy đủ. Hai là chấp nhận mất frame 1 và tiếp tục nhận frame mới hơn.
+Ở 1A, camera đã tạo ảnh JPEG. Bây giờ hãy theo dõi một ảnh: liệu nó có được ghép đủ, đến đúng hạn và còn đủ mới khi AI xử lý không?
 
 ```mermaid
 flowchart LR
-  subgraph W1["Cách 1 — Chờ dữ liệu bị mất"]
-    a1["Frame 1 mất"] --> a2["Chờ truyền lại Frame 1"] --> a3["Frame 2, 3 phải chờ"]
-  end
-  subgraph W2["Cách 2 — Tiếp tục nhận thông tin mới"]
-    b1["Frame 1 mất"] --> b2["Bỏ qua Frame 1"] --> b3["Dùng Frame 2, 3 ngay"]
-  end
+  S[Pi: JPEG] --> P[RTP / UDP] --> N[Mạng] --> R[Ghép ảnh] --> D[Playout] --> Q[Queue] --> I[AI]
+  R -. RTCP RR .-> S
+  I -. Kết quả .-> S
 ```
 
-*Minh họa hai chiến lược truyền thông. Không phải mọi ứng dụng video đều sử dụng cùng một chiến lược.*
+**Mục tiêu:** giải thích lựa chọn UDP, đọc RTP header, tính số mảnh, phân biệt mất gói/muộn ảnh, hiểu RTCP và giải thích vì sao latest-value giảm AoI mà không tăng tốc AI.
 
-Đối với ứng dụng cần thông tin mới, nhận đủ một ảnh rất cũ đôi khi không hữu ích bằng nhận được một ảnh mới hơn.
+## B1. UDP và RTP — gửi dữ liệu mới thay vì chờ ảnh cũ
 
-Đây là lý do nhóm lựa chọn UDP làm giao thức vận chuyển dữ liệu video.
+Nếu dữ liệu của ảnh trước bị mất, TCP có thể trì hoãn việc giao các byte tiếp theo cho ứng dụng cho tới khi khôi phục thứ tự. UDP cho phép các datagram sau tiếp tục đến ứng dụng; đổi lại không tự đảm bảo giao đủ hay đúng thứ tự. Nhóm chọn UDP vì video cần thông tin mới, không phải vì UDP luôn nhanh hơn TCP. Ứng dụng vẫn phải quản lý mất gói và tải mạng.
 
-### B1.2. TCP và UDP khác nhau thế nào?
-
-TCP — Transmission Control Protocol — cung cấp luồng byte tin cậy và đúng thứ tự cho ứng dụng. Nó có cơ chế phát hiện dữ liệu mất, truyền lại và kiểm soát tắc nghẽn.
-
-UDP — User Datagram Protocol — cung cấp các datagram độc lập. Giao thức không tự thực hiện truyền lại hoặc đảm bảo thứ tự đến.
-
-| Đặc điểm                             | TCP                            | UDP                                         |
-| ------------------------------------ | ------------------------------ | ------------------------------------------- |
-| Dạng dữ liệu                         | Luồng byte                     | Datagram riêng biệt                         |
-| Truyền lại khi mất                   | Có cơ chế tích hợp             | Không tự truyền lại                         |
-| Đúng thứ tự                          | Được đảm bảo ở giao diện luồng | Không đảm bảo                               |
-| Kiểm soát tắc nghẽn                  | Có                             | Ứng dụng phải xử lý phù hợp                 |
-| Dữ liệu mới khi dữ liệu trước bị mất | Có thể phải chờ                | Có thể tiếp tục nhận                        |
-| Ví dụ ứng dụng                       | Tải file, HTTP                 | Một số ứng dụng thoại, video thời gian thực |
-
-Một hiểu lầm cần tránh là UDP luôn nhanh hơn TCP. Điều đó không đúng trong mọi điều kiện.
-
-Lợi ích quan trọng ở đây là UDP cho phép ứng dụng tự quyết định dữ liệu nào đáng chờ và dữ liệu nào nên bỏ qua.
-
-### B1.3. UDP không đủ để xây dựng hệ thống truyền video
-
-Hãy tưởng tượng receiver nhận ba datagram:
-
-```text
-Datagram A: một chuỗi byte
-Datagram B: một chuỗi byte
-Datagram C: một chuỗi byte
-```
-
-Chỉ từ UDP, receiver chưa biết:
-
-- Chúng thuộc ảnh nào.
-- Mảnh nào nằm trước, mảnh nào nằm sau.
-- Thời điểm ảnh được tạo.
-- Datagram nào có thể đã bị mất.
-
-Vì vậy, chúng ta cần bổ sung một giao thức cung cấp thông tin liên quan đến dữ liệu media. Đó là RTP.
-
-## B2. RTP — giao thức truyền dữ liệu thời gian thực
-
-### B2.1. RTP nằm ở đâu trong hệ thống mạng?
-
-**RTP (Real-time Transport Protocol)** cung cấp thông tin nhận dạng, thứ tự và thời gian media cho dữ liệu thời gian thực.
-
-Trong dự án, RTP packet được đặt bên trong UDP datagram. Sau đó UDP datagram được đặt trong IPv4 packet.
-
-Quá trình đặt dữ liệu của một tầng vào dữ liệu của tầng thấp hơn được gọi là **encapsulation (đóng gói)**.
-
-<svg viewBox="0 0 600 70" role="img" aria-label="Đóng gói IPv4, UDP, RTP, fragment header, JPEG" style="width:100%;max-width:600px;height:auto;color:inherit">
-<g stroke="currentColor" font-size="13" text-anchor="middle">
-<rect x="5" y="10" width="95" height="40" fill="#64748b" fill-opacity=".25"/><rect x="100" y="10" width="80" height="40" fill="#3b82f6" fill-opacity=".25"/><rect x="180" y="10" width="85" height="40" fill="#14b8a6" fill-opacity=".3"/><rect x="265" y="10" width="125" height="40" fill="#f59e0b" fill-opacity=".25"/><rect x="390" y="10" width="205" height="40" fill="none"/>
-</g>
-<g fill="currentColor" font-size="13" text-anchor="middle"><text x="52" y="35">IPv4 20 B</text><text x="140" y="35">UDP 8 B</text><text x="222" y="35">RTP 12 B</text><text x="327" y="35">Fragment header</text><text x="492" y="35">Dữ liệu JPEG</text></g>
-</svg>
-
-*Sơ đồ đóng gói, không vẽ theo tỷ lệ kích thước byte.*
-
-Mỗi tầng bổ sung thông tin cần thiết cho nhiệm vụ của mình.
-
-| Tầng                      | Nhiệm vụ chính                                    |
-| ------------------------- | ------------------------------------------------- |
-| IPv4                      | Địa chỉ và chuyển packet giữa các thiết bị        |
-| UDP                       | Xác định điểm nhận dữ liệu qua port               |
-| RTP                       | Thứ tự packet, thời gian media và nhận dạng nguồn |
-| Fragment header của dự án | Xác định vị trí mảnh dữ liệu trong ảnh            |
-| JPEG                      | Dữ liệu ảnh cần truyền                            |
-
-**Header (phần đầu gói)** chứa thông tin phục vụ xử lý và truyền thông.
-
-**Payload (phần tải dữ liệu)** là dữ liệu được tầng hiện tại mang theo.
-
-Điều quan trọng là payload của một tầng có thể chứa header của tầng phía trên.
-
-### B2.2. Đọc RTP header
-
-Đây là cấu trúc header RTP được sử dụng trong sản phẩm.
+UDP chỉ cung cấp datagram. Receiver cần biết mỗi mảnh thuộc ảnh nào và đặt ở đâu. RTP cung cấp thứ tự, thời điểm media và định danh nguồn; fragment header riêng của nhóm cung cấp vị trí byte.
 
 ![Header RTP cơ bản](../assets/fig/plots/rtp_header.svg)
 
-*Header RTP cơ bản.*
+| Trường | Ý nghĩa trong sản phẩm |
+|---|---|
+| Sequence (16 bit) | Tăng theo packet; 65535 → 0. Khoảng trống có thể do mất hoặc đến muộn. |
+| Timestamp (32 bit) | Các mảnh cùng ảnh có chung thời điểm media; không phải đồng hồ đến của receiver. |
+| Marker | Mảnh cuối; không chứng minh đã đủ ảnh. |
+| SSRC | Định danh nguồn RTP; reassembly dùng cặp SSRC và timestamp. |
 
-| Trường          | Số bit | Ý nghĩa                                    |
-| --------------- | ------ | ------------------------------------------ |
-| V               | 2      | Phiên bản RTP, sản phẩm dùng RTP version 2 |
-| P               | 1      | Có padding hay không                       |
-| X               | 1      | Có header extension hay không              |
-| CC              | 4      | Số lượng CSRC                              |
-| M               | 1      | Marker, trong dự án đánh dấu mảnh cuối     |
-| PT              | 7      | Payload Type, dự án sử dụng 96             |
-| Sequence number | 16     | Số thứ tự packet                           |
-| Timestamp       | 32     | Thời điểm lấy mẫu media                    |
-| SSRC            | 32     | Nhận dạng nguồn RTP                        |
+**SOURCE:** `cn/rtp/rtp/packet.py`, `payload.py`. Header cơ bản 12 B, PT=96 trong cấu hình dự án. Chuẩn tham khảo: [RFC 3550, mục 5.1](https://www.rfc-editor.org/rfc/rfc3550#section-5.1).
 
-**SOURCE:** `cn/rtp/rtp/packet.py`, `pack_packet()` và `parse_packet()`.
+Ở 15 FPS, media clock 90 kHz cho bước timestamp danh định \(90000/15=6000\) tick/frame. Timestamp thực tế tính từ capture nên có thể dao động.
 
-Header RTP cơ bản có kích thước 12 byte. Các trường mở rộng, nếu được sử dụng, có thể làm header lớn hơn.
+**Tự kiểm tra:** Hai mảnh cùng ảnh có chung sequence hay timestamp? *Timestamp.*
 
-Chúng ta sẽ tập trung vào bốn trường quan trọng nhất: Sequence, Timestamp, Marker và SSRC.
+## B2. Packetization — chia ảnh mà không nhầm tầng giao thức
 
-### B2.3. Sequence number — số thứ tự của từng packet
-
-Giả sử sender gửi năm packet liên tiếp.
-
-```text
-100 → 101 → 102 → 103 → 104
-```
-
-Nhưng receiver quan sát:
-
-```text
-100 → 101 → 103 → 104
-```
-
-Receiver có thể nhận thấy sequence 102 chưa xuất hiện. Tuy nhiên, chưa thể kết luận ngay rằng packet 102 bị mất vĩnh viễn. Nó có thể chỉ đang đến muộn.
-
-Đây là **packet reordering (gói tin đến sai thứ tự)**.
-
-Sequence number giúp receiver theo dõi những hiện tượng như mất gói, đến sai thứ tự và quay vòng số thứ tự.
-
-#### Sequence wrap-around
-
-Sequence có độ dài 16 bit. Vì vậy, nó biểu diễn được \(2^{16}=65536\) giá trị khác nhau, từ 0 đến 65535.
-
-Khi đạt 65535, packet tiếp theo có sequence bằng 0. Công thức là:
-
-\[ seq_{\mathrm{next}}=(seq+1)\bmod65536 \]
-
-Trong `payload.py`, nhóm thực hiện phép toán tương đương bằng:
-
-```python
-(seq_start + len(packets)) & 0xffff
-```
-
-Không cần học phép toán bit ngay lúc này. Chỉ cần hiểu rằng kết quả luôn được giữ trong phạm vi 16 bit.
-
-### B2.4. RTP timestamp — thời điểm của nội dung ảnh
-
-Sequence number trả lời câu hỏi:
-
-> Đây là packet thứ mấy?
-
-Timestamp trả lời câu hỏi khác:
-
-> Dữ liệu của packet này thuộc thời điểm media nào?
-
-Nếu một frame JPEG được chia thành sáu packet, cả sáu packet đều mô tả cùng một ảnh tại cùng một thời điểm. Vì vậy, chúng dùng chung RTP timestamp.
-
-RTP video của dự án sử dụng media clock 90 kHz. Điều đó có nghĩa:
-
-\[ 1\text{ s}=90000\text{ timestamp units} \]
-
-Với frame rate 15 FPS, \(T_f=\frac{1}{15}\text{ s}\). Bước timestamp danh định giữa hai frame:
-
-\[ \Delta TS=90000T_f \qquad \boxed{\Delta TS=\frac{90000}{15}=6000} \]
-
-**CALCULATED — cấu hình danh định 15 FPS.**
-
-Trong chương trình thật, timestamp được tính từ thời điểm capture và một offset ban đầu. Vì thời điểm capture có thể không hoàn toàn đều, bước timestamp thực tế có thể dao động quanh 6000.
-
-Timestamp không phải thời điểm packet đến receiver. Nó cũng không phải một giá trị trực tiếp cho phép tính độ trễ một chiều giữa hai máy.
-
-### B2.5. Marker và SSRC
-
-**Marker** là trường một bit. Trong định dạng truyền JPEG của dự án:
-
-- `M = 0`: chưa phải mảnh cuối.
-- `M = 1`: mảnh cuối của frame.
-
-Nhận được marker không có nghĩa đã nhận đủ frame. Nếu receiver nhận được mảnh cuối nhưng mất một mảnh ở giữa, frame vẫn chưa hoàn chỉnh.
-
-**SSRC (Synchronization Source)** giúp nhận dạng nguồn RTP. Khi receiver quản lý dữ liệu từ các nguồn khác nhau, nó cần phân biệt những packet có thể trùng timestamp hoặc sequence.
-
-Trong mã ghép ảnh của dự án, một frame đang được tái tạo được nhận diện bằng cặp:
-
-```python
-key = (packet.ssrc, packet.timestamp)
-```
-
-## B3. Packetization — cách một JPEG frame được chia thành nhiều packet
-
-### B3.1. Vì sao không gửi toàn bộ ảnh trong một packet?
-
-Một đường truyền mạng thường có giới hạn kích thước packet phù hợp. Ví dụ, Ethernet thường sử dụng IP MTU bằng 1500 byte.
-
-MTU — Maximum Transmission Unit — biểu diễn kích thước đơn vị dữ liệu tối đa được truyền mà không cần phân mảnh ở tầng tương ứng.
-
-Trong khi đó, một ảnh JPEG có thể chứa vài nghìn hoặc hàng chục nghìn byte.
-
-Thay vì tạo một IP packet rất lớn, sender chia ảnh thành các RTP packet có kích thước phù hợp hơn.
-
-![Chia ảnh theo MTU](../assets/img/cn_mtu_split.jpg)
-
-### B3.2. Định dạng fragment header của sản phẩm
-
-Đây là một chi tiết quan trọng mà chúng ta phải đọc đúng từ mã nguồn.
-
-Nhóm không sử dụng định dạng RTP/JPEG chuẩn RFC 2435. Nhóm xây dựng một fragment header riêng để hỗ trợ ghép ảnh JPEG.
+Một ảnh JPEG 6000 B không phù hợp với một IP datagram không phân mảnh nếu giả định IP MTU 1500 B. Hệ thống chủ động chia chuỗi byte JPEG thành mảnh RTP trước khi truyền. Đây là định dạng riêng của nhóm, **không phải RFC 2435**.
 
 <svg viewBox="0 0 600 150" role="img" aria-label="Fragment header của mảnh đầu và các mảnh sau" style="width:100%;max-width:600px;height:auto;color:inherit">
 <g fill="currentColor" font-size="13"><text x="5" y="18" font-weight="700">Mảnh đầu tiên</text><text x="5" y="93" font-weight="700">Các mảnh tiếp theo</text></g>
@@ -256,66 +51,14 @@ Nhóm không sử dụng định dạng RTP/JPEG chuẩn RFC 2435. Nhóm xây d�
 <g fill="currentColor" font-size="12" text-anchor="middle"><text x="65" y="50">frame_id 4 B</text><text x="170" y="50">offset 3 B</text><text x="245" y="50">flags 1 B</text><text x="335" y="50">tổng chiều dài 4 B</text><text x="495" y="50">Dữ liệu JPEG</text><text x="65" y="125">frame_id 4 B</text><text x="170" y="125">offset 3 B</text><text x="245" y="125">flags 1 B</text><text x="435" y="125">Dữ liệu JPEG</text></g>
 </svg>
 
-*SOURCE — `payload.py`, `encode_fragment()` và `decode_fragment()`. Đây là RTP payload, không bao gồm 12 byte RTP header bên ngoài.*
+**SOURCE —** `payload.py`: frame_id 4 B, offset 3 B, flags 1 B; mảnh đầu thêm tổng chiều dài 4 B. `mtu_payload=1200` giới hạn cả RTP payload, không chỉ JPEG.
 
-**Byte offset** là vị trí bắt đầu của mảnh trong chuỗi byte JPEG ban đầu.
+Mảnh đầu chứa tối đa \(1200-12=1188\) B; mảnh sau chứa tối đa \(1200-8=1192\) B. Số packet:
 
-Ví dụ, offset bằng 1188 có nghĩa dữ liệu trong mảnh đó bắt đầu tại byte thứ 1188, nếu đánh số từ 0.
+\[N=1+\left\lceil\frac{\max(0,6000-1188)}{1192}\right\rceil=6.\]
 
-Mảnh đầu tiên còn mang tổng kích thước JPEG. Nhờ đó, receiver biết cần tái tạo bao nhiêu byte.
+Một packet đầy có kích thước RTP 1212 B; IPv4 datagram với header cơ bản là \(20+8+12+1200=1240\) B. Chưa tính Ethernet overhead.
 
-### B3.3. Ví dụ đầy đủ với ảnh JPEG 6000 byte
-
-Trong chương trình Python, cấu hình:
-
-```python
-mtu_payload = 1200
-```
-
-giới hạn kích thước **toàn bộ RTP payload**, bao gồm fragment header.
-
-Do đó, số byte ảnh tối đa trong mảnh đầu là:
-
-\[ L_{\mathrm{first}}=1200-8-4=1188\text{ B} \]
-
-Trong các mảnh tiếp theo:
-
-\[ L_{\mathrm{next}}=1200-8=1192\text{ B} \]
-
-Sau mảnh đầu, số byte còn lại là:
-
-\[ 6000-1188=4812\text{ B} \]
-
-Số mảnh bổ sung:
-
-\[ N_{\mathrm{next}} =\left\lceil\frac{4812}{1192}\right\rceil =5 \]
-
-Tổng số packet:
-
-\[ \boxed{N=1+5=6} \]
-
-**CALCULATED — theo định dạng Python hiện tại.**
-
-Giả sử frame ID bằng 17, timestamp bằng 90000 và sequence bắt đầu từ 65533.
-
-| Packet | Sequence | Offset | JPEG data | Marker |
-| ------ | -------- | ------ | --------- | ------ |
-| P1     | 65533    | 0      | 1188 B    | 0      |
-| P2     | 65534    | 1188   | 1192 B    | 0      |
-| P3     | 65535    | 2380   | 1192 B    | 0      |
-| P4     | 0        | 3572   | 1192 B    | 0      |
-| P5     | 1        | 4764   | 1192 B    | 0      |
-| P6     | 2        | 5956   | 44 B      | 1      |
-
-Tất cả packet đều có cùng timestamp và frame ID.
-
-Kiểm tra tổng dữ liệu:
-
-\[ 1188+4(1192)+44=6000\text{ B} \]
-
-Như vậy, không có byte ảnh nào bị bỏ qua trong quá trình chia mảnh.
-
-### B3.4. Interactive RTP Packetizer
 
 <div id="s1b-packetizer">
 <style>
@@ -370,106 +113,34 @@ Như vậy, không có byte ảnh nào bị bỏ qua trong quá trình chia mả
 </script>
 </div>
 
-Thử chọn payload 500 B rồi chọn 1400 B.
-
-Bạn sẽ thấy kích thước ảnh không thay đổi, nhưng số lượng packet thay đổi rõ rệt. Đây là vấn đề mà nhóm khảo sát trong CN-T5.
-
-### B3.5. Không được nhầm Python với SimEvents
-
-| Tham số                               | Chương trình Python     | SimEvents            |
-| ------------------------------------- | ----------------------- | -------------------- |
-| Payload 1200 B                        | Bao gồm fragment header | Chỉ tính dữ liệu ảnh |
-| Mảnh đầu tối đa                       | 1188 B ảnh              | 1200 B ảnh           |
-| Mảnh tiếp theo tối đa                 | 1192 B ảnh              | 1200 B ảnh           |
-| Ảnh 6000 B                            | 6 packet                | 5 packet             |
-| IP packet đầy, theo quy ước tương ứng | 1240 B                  | 1248 B               |
-
-Với Python và IPv4 header cơ bản:
-
-\[ L_{\mathrm{IP}}=20+8+12+1200 =1240\text{ B} \]
-
-Trong khi đó, mô hình SimEvents tính 1200 byte dữ liệu ảnh và thêm 48 byte overhead.
-
-Cả hai cách biểu diễn đều có mục đích riêng. Không được trộn các quy ước khi tính số packet.
-
-## B4. Quan sát packet thật trong kết quả đo
+**Thử:** giữ ảnh 6000 B, chọn payload 500 B rồi 1400 B. Số packet thay đổi, tổng byte JPEG không đổi. Đây là lựa chọn mà CN-T5 khảo sát.
 
 ![RTP metadata đo được](../assets/fig/plots/01_rtp_metadata.png)
 
-Hình gồm hai biểu đồ.
+**MEASURED —** bên trái CN-T3/loss5/run1 có năm RTP packet 1212 B và packet cuối 164 B; bên phải CN-T2/run1 có bước timestamp tập trung gần 6000. Hai panel không thuộc cùng một frame hay run. Ví dụ 6000 B phía trên là CALCULATED, không phải frame đo ở hình.
 
-**Biểu đồ bên trái:** sáu packet của frame 0 trong CN-T3, cấu hình `loss5`, lần chạy 1.
+!!! note "Không trộn Python với SimEvents v2"
+    Python tính 1200 B gồm fragment header; SimEvents dùng 1200 B dữ liệu ảnh và 48 B overhead theo mô hình. Với 6000 B, Python tạo 6 packet, mô hình tạo 5. Chi tiết mô hình học ở Session 2.
 
-- Trục ngang là sequence number.
-- Trục đứng là kích thước RTP packet tính bằng byte.
-- Năm packet đầu có kích thước 1212 B.
-- Packet cuối có kích thước 164 B và marker bằng 1.
+**Tự kiểm tra:** Tại sao log có 1212 B dù payload giới hạn 1200 B? *Có thêm RTP header 12 B.*
 
-**Biểu đồ bên phải:** phân bố bước timestamp trong CN-T2.
+## B3. Reassembly — đủ mảnh mới có ảnh hoàn chỉnh
 
-- Trục ngang là chênh lệch timestamp giữa các frame.
-- Trục đứng là số lần quan sát được mỗi giá trị.
-- Phần lớn giá trị tập trung gần 6000.
+Receiver lưu mảnh theo byte offset, không cần chúng đến theo thứ tự gửi. `FrameReassembler.add()` kiểm tra tổng chiều dài từ mảnh đầu, marker và dãy offset liên tục. Nhận marker nhưng thiếu mảnh giữa vẫn không đủ ảnh; ghép ảnh là ghép chuỗi byte, không phải ghép các vùng hình học.
 
-**MEASURED — hình `01_rtp_metadata.png`.**
+![Đường đi của các mảnh RTP](../assets/fig/plots/cn1b_reassembly_timing.svg)
 
-Tại sao năm packet đầu có kích thước 1212 B thay vì 1200 B? Bởi vì giá trị trong log receiver tính cả RTP header:
+**CONCEPTUAL —** ví dụ cùng ảnh 6000 B với P3 bị mất; thời điểm minh họa, không phải phép đo link.
 
-\[ 1200+12=1212\text{ B} \]
+Nếu mỗi packet mất độc lập với xác suất \(p\), ảnh cần đủ \(N\) packet thì
 
-Con số này chưa bao gồm IPv4 header và UDP header.
+\[P_{\mathrm{complete}}=(1-p)^N,\qquad P_{\mathrm{loss}}=1-(1-p)^N.\]
 
-Chúng ta vừa sử dụng được kiến thức về encapsulation để giải thích trực tiếp một kết quả đo của sản phẩm.
+Ví dụ 5 packet, \(p=0.05\): mất ảnh khoảng 22,62%, không phải 5%. Đây là CALCULATED, chưa xét deadline hoặc truyền lại. **MEASURED — CN-T3/loss5:** loss packet 5,2%, loss frame 24%, 5,106 packet/frame trung bình (5 lần chạy); mô hình dùng số packet trung bình là xấp xỉ, không phải xác suất chính xác cho mọi kích thước ảnh.
 
-## B5. Frame reassembly — receiver ghép lại ảnh như thế nào?
 
-### B5.1. Bài toán ghép ảnh
-
-Sender đã chia một ảnh thành sáu packet. Receiver cần thực hiện quá trình ngược lại.
-
-Hãy tưởng tượng ảnh JPEG giống như một bức tranh được cắt thành nhiều mảnh.
-
-![Ghép ảnh như ghép tranh](../assets/img/cn_reassembly_puzzle.webp)
-
-Nếu nhận đủ các mảnh, receiver có thể ghép lại bức tranh. Nếu thiếu một mảnh, nó chưa thể khẳng định đã tái tạo đầy đủ ảnh ban đầu.
-
-Tuy nhiên, dữ liệu trong dự án không thực sự được cắt theo vùng hình học trên ảnh. Sender chia chuỗi byte JPEG liên tiếp thành các đoạn nhỏ. Hình ghép tranh chỉ là một phép minh họa.
-
-### B5.2. Receiver có cần packet đến đúng thứ tự không?
-
-Không nhất thiết. Giả sử receiver nhận theo thứ tự:
-
-\[ P3\rightarrow P1\rightarrow P2 \rightarrow P5\rightarrow P6\rightarrow P4 \]
-
-Mặc dù thứ tự đến khác thứ tự gửi, mỗi mảnh vẫn chứa byte offset. Receiver có thể lưu chúng vào đúng vị trí tương ứng trong ảnh.
-
-Điều quan trọng không phải là packet nào đến trước, mà là receiver có nhận đủ dữ liệu và xác định được đúng vị trí của chúng hay không.
-
-### B5.3. Điều kiện ghép ảnh thành công trong code thật
-
-Hàm `FrameReassembler.add()` thực hiện các kiểm tra chính sau:
-
-```mermaid
-flowchart TD
-  A["Nhận RTP packet"] --> B["Đọc frame ID và byte offset"] --> C["Lưu mảnh JPEG"]
-  C --> D{"Biết tổng kích thước ảnh và vị trí kết thúc?"}
-  D -- Không --> W["Chờ thêm packet"]
-  D -- Có --> E{"Các đoạn byte liên tục và đủ chiều dài?"}
-  E -- Không --> W
-  E -- Có --> F["Nối các đoạn byte"] --> G["JPEG hoàn chỉnh"]
-```
-
-Receiver cần biết tổng chiều dài JPEG từ mảnh đầu. Nó cũng cần xác định vị trí kết thúc từ packet có marker.
-
-Sau đó, nó sắp xếp các mảnh theo offset và kiểm tra xem có đoạn byte nào bị thiếu hay không.
-
-Nếu một bản sao packet đến lần thứ hai với cùng offset và cùng dữ liệu, nó không tạo thêm một đoạn ảnh mới. Nếu dữ liệu trùng offset nhưng nội dung mâu thuẫn, mã có thể báo lỗi.
-
-**SOURCE:** `cn/rtp/rtp/payload.py`, `FrameReassembler.add()`.
-
-### B5.4. Interactive frame reconstruction
-
-Bấm vào từng mảnh để chuyển giữa đã nhận và chưa nhận.
+<details markdown="1">
+<summary>Thử thiếu mảnh và marker</summary>
 
 <div id="s1b-reassembly">
 <style>
@@ -514,109 +185,25 @@ Bấm vào từng mảnh để chuyển giữa đã nhận và chưa nhận.
 </script>
 </div>
 
-Hãy thử ba tình huống:
+</details>
 
-- Tắt P3 nhưng giữ P6. Receiver đã nhận marker nhưng vẫn thiếu dữ liệu.
-- Tắt P1. Receiver chưa có thông tin tổng chiều dài ảnh từ mảnh đầu.
-- Bật tất cả sáu mảnh. Receiver có thể ghép đủ 6000 byte.
+**Tự kiểm tra:** P6 có marker, P3 bị mất. Có thể ghép đủ không? *Không.*
 
-Ví dụ này chỉ kiểm tra việc ghép ảnh. Một ảnh ghép thành công vẫn cần vượt qua điều kiện thời gian mà chúng ta sẽ học ở B7.
+## B4. Jitter và playout — ghép đủ chưa chắc dùng được
 
-### B5.5. Vì sao mất ít packet vẫn có thể làm mất nhiều frame?
+Hai đường truyền có thể có cùng độ trễ trung bình nhưng mức biến thiên khác nhau. Nếu gửi mỗi 100 ms và nhận cách nhau 110 ms, sai lệch khoảng cách là 10 ms. RFC 3550 ước lượng jitter theo từng packet (đổi media time và arrival time về cùng đơn vị):
 
-Giả sử một frame cần \(N\) packet. Xác suất mất độc lập của mỗi packet là \(p\).
+\[D_k=(R_k-R_{k-1})-(S_k-S_{k-1}),\quad J_k=J_{k-1}+\frac{|D_k|-J_{k-1}}{16}.\]
 
-Xác suất một packet đến thành công:
+\(R\) là thời điểm nhận; \(S\) là media time; \(J\) là estimate. Hai mảnh cùng RTP timestamp có thể tạo sai lệch do khoảng cách nhận khác 0. Jitter không phải delay tuyệt đối. Ví dụ từ \(J_0=0\), \(|D|=10\) ms → \(J_1=0.625\) ms.
 
-\[ P_{\mathrm{packet}}=1-p \]
+![Jitter theo thời gian](../assets/fig/plots/02_jitter_time.png)
 
-Để frame hoàn chỉnh, tất cả packet bắt buộc phải đến. Do đó:
+**MEASURED —** CN-T2/run1 và CN-T3/loss5/run1, trục dọc là jitter estimate (ms). Chú ý hai thang trục dọc khác nhau; một spike không phải kết luận về toàn bộ run.
 
-\[ \boxed{P_{\mathrm{frame,success}}=(1-p)^N} \qquad \boxed{P_{\mathrm{frame,loss}}=1-(1-p)^N} \]
 
-Ví dụ minh họa: một frame cần năm packet, xác suất mất mỗi packet là 5%.
-
-\[ P_{\mathrm{frame,success}}=0.95^5\approx77.38\% \qquad P_{\mathrm{frame,loss}}\approx22.62\% \]
-
-**CALCULATED — giả thiết mất độc lập, cần đủ tất cả packet, không xét deadline.**
-
-Như vậy, mất 5% packet không có nghĩa chỉ mất 5% ảnh.
-
-Trong CN-T3, nhóm đo được 5.2% packet loss và 24% frame loss. Chúng ta sẽ phân tích chi tiết kết quả này trong Session 2.
-
-## B6. Jitter — tại sao packet không đến đều?
-
-### B6.1. Phân biệt delay và jitter
-
-Giả sử mỗi packet đại diện cho một ảnh được tạo cách nhau 100 ms. Xét hai đường truyền.
-
-![Delay và jitter](../assets/img/cn_jitter_buses.webp)
-
-| Gửi lúc | Đường truyền A — trễ lớn nhưng đều | Đường truyền B — trễ thấp hơn nhưng không đều |
-| ------- | ---------------------------------- | --------------------------------------------- |
-| 0 ms    | đến 100 ms                         | đến 20 ms                                     |
-| 100 ms  | đến 200 ms                         | đến 150 ms                                    |
-| 200 ms  | đến 300 ms                         | đến 230 ms                                    |
-
-*CALCULATED — Ví dụ minh họa độ trễ và biến thiên thời gian đến.*
-
-Đường truyền A làm mọi packet chậm thêm 100 ms. Tuy nhiên, khoảng cách giữa chúng không thay đổi.
-
-Đường truyền B có độ trễ thấp hơn, nhưng khoảng cách giữa các packet khi đến receiver bị biến dạng.
-
-Hiện tượng biến động thời gian truyền này được phản ánh thông qua **jitter (độ biến thiên trễ)**.
-
-### B6.2. Receiver đo jitter như thế nào?
-
-Receiver biết hai thông tin:
-
-- RTP timestamp mô tả thời điểm media.
-- Arrival time mô tả thời điểm packet thực sự đến.
-
-Giả sử hai packet có khoảng cách media bằng 100 ms. Nhưng khoảng cách đến thực tế bằng 110 ms. Sai lệch là:
-
-\[ D=110-100=10\text{ ms} \]
-
-Tổng quát:
-
-\[ D_k=(R_k-R_{k-1})-(S_k-S_{k-1}) \]
-
-Trong đó:
-
-| Ký hiệu       | Ý nghĩa                        |
-| ------------- | ------------------------------ |
-| \(R_k\)       | Thời điểm nhận packet hiện tại |
-| \(R_{k-1}\)   | Thời điểm nhận packet trước    |
-| \(S_k\)       | Media time hiện tại            |
-| \(S_{k-1}\)   | Media time trước               |
-
-Tất cả thời gian phải được biểu diễn bằng cùng đơn vị.
-
-Receiver không chỉ sử dụng giá trị \(D\) mới nhất. Nó sử dụng một bộ lọc để ước lượng mức độ biến động theo thời gian. Đó là RFC 3550 jitter estimator.
-
-\[ \boxed{J_k=J_{k-1}+\frac{|D_k|-J_{k-1}}{16}} \]
-
-Có thể hiểu công thức này như một phép cập nhật dần:
-
-- Nếu sai lệch mới lớn hơn estimate hiện tại, estimate tăng.
-- Nếu sai lệch mới nhỏ hơn estimate hiện tại, estimate giảm.
-- Estimate không thay đổi hoàn toàn chỉ vì một packet bất thường.
-
-#### Ví dụ tính toán
-
-Ban đầu \(J_0=0\). Packet tiếp theo tạo ra sai lệch 10 ms:
-
-\[ J_1=0+\frac{10-0}{16} =0.625\text{ ms} \]
-
-Quan sát tiếp theo có sai lệch 20 ms:
-
-\[ J_2=0.625+\frac{20-0.625}{16} \qquad \boxed{J_2\approx1.836\text{ ms}} \]
-
-**CALCULATED.**
-
-Trong Session 2, chúng ta sẽ đi sâu hơn vào phép đổi đơn vị 90 kHz, ảnh hưởng của các mảnh cùng timestamp và bộ lọc đệ quy.
-
-### B6.3. Interactive jitter estimator
+<details markdown="1">
+<summary>Khám phá bộ lọc jitter</summary>
 
 <div id="s1b-jitter">
 <style>
@@ -667,100 +254,22 @@ Trong Session 2, chúng ta sẽ đi sâu hơn vào phép đổi đơn vị 90 kH
 </script>
 </div>
 
-Thử giữ sai lệch ở 20 ms và nhận nhiều packet liên tiếp. Sau đó giảm sai lệch xuống 0 ms.
+</details>
 
-Bạn sẽ thấy estimate giảm dần, chứ không lập tức trở về 0.
+Receiver đặt deadline dựa trên anchor đầu tiên \((t_0,TS_0)\) và playout depth \(B\), tính bằng giây:
 
-### B6.4. Đọc đồ thị jitter của sản phẩm
+\[d_i=t_0+\frac{TS_i-TS_0}{90000}+B.\]
 
-![Jitter theo thời gian](../assets/fig/plots/02_jitter_time.png)
+Hiệu timestamp đã xử lý wrap-around. Với anchor 20 ms, 15 FPS và depth 50 ms: deadline ảnh thứ hai là \(20+66.67+50=136.67\) ms. Ghép đủ lúc 145 ms là muộn. Không tính deadline bằng arrival mới + depth.
 
-Hình bên trái là một lần chạy Ethernet baseline. Hình bên phải là một lần chạy có cấu hình mất gói 5%.
+| Trạng thái | Điều kiện | Hành động |
+|---|---|---|
+| `ok` | Ghép đủ không muộn hơn deadline | Release khi đến lịch phát |
+| `late` | Ghép đủ sau deadline, trong late window | Không inference |
+| `lost` | Hết cửa sổ theo dõi nhưng chưa đủ | Không inference |
 
-- Trục ngang: thời gian từ packet đầu tiên, tính bằng giây.
-- Trục đứng: giá trị jitter estimator, tính bằng ms.
+**SOURCE:** `playout.py`. Late window mặc định 1000 ms để phân loại, không kéo dài deadline sử dụng. Frame mất toàn bộ packet không xuất hiện trực tiếp ở receiver; cần đối chiếu sender log.
 
-Hãy chú ý những đoạn có đỉnh cao rồi giảm dần.
-
-Đây là biểu hiện của cơ chế lọc: khi xuất hiện một quan sát thời gian bất thường, estimate có thể tăng; khi các quan sát sau ổn định hơn, estimate giảm dần.
-
-Không được đọc đường jitter như một đường biểu diễn độ trễ truyền một chiều.
-
-**SOURCE:** `cn/rtp/rtp/rxstats.py`, `SourceStats.update()`.
-
-**MEASURED:** `02_jitter_time.png`, dữ liệu từ CN-T2 và CN-T3.
-
-## B7. Playout buffer — tại sao receiver không sử dụng ảnh ngay khi nhận đủ?
-
-### B7.1. Vấn đề với thời điểm ảnh đến
-
-Giả sử ba frame được tạo cách nhau 100 ms, nhưng mạng làm chúng đến không đều.
-
-Nếu receiver sử dụng mỗi frame ngay khi nhận đủ, khoảng cách giữa những lần cập nhật có thể biến động rất nhiều.
-
-Playout buffer (bộ đệm phát) giúp tạo một lịch sử dụng ảnh dựa trên thời gian media, thay vì phụ thuộc hoàn toàn vào thời điểm đến ngẫu nhiên.
-
-![Playout deadline như lịch tàu](../assets/img/cn_playout_deadline.webp)
-
-Hãy tưởng tượng một chuyến tàu có lịch khởi hành cố định. Hành khách đến sớm phải chờ. Hành khách đến quá muộn có thể không được lên chuyến đó.
-
-### B7.2. Deadline được tính như thế nào?
-
-Receiver lấy thời điểm đến của packet đầu tiên làm **anchor (mốc thời gian tham chiếu)**.
-
-Gọi:
-
-- \(t_0\): thời điểm đến của packet thiết lập anchor.
-- \(TS_0\): RTP timestamp tương ứng.
-- \(TS_i\): RTP timestamp của frame đang xét.
-- \(B\): playout depth, tức thời gian đệm đã cấu hình.
-
-Sau khi xử lý quay vòng timestamp:
-
-\[ \boxed{d_i=t_0+\frac{TS_i-TS_0}{90000}+B} \]
-
-Trong công thức này, các giá trị thời gian được biểu diễn bằng giây.
-
-Giả sử \(t_0=20\text{ ms}\), \(B=50\text{ ms}\), \(f=15\text{ FPS}\).
-
-Deadline của frame đầu tiên:
-
-\[ d_1=20+50=70\text{ ms} \]
-
-Deadline của frame thứ hai:
-
-\[ d_2=20+\frac{6000}{90000}\times1000+50 \qquad \boxed{d_2=136.67\text{ ms}} \]
-
-Deadline của frame thứ ba:
-
-\[ \boxed{d_3=203.33\text{ ms}} \]
-
-**CALCULATED — ví dụ minh họa.**
-
-Quan trọng: deadline của frame thứ hai không được tính bằng thời điểm frame thứ hai đến cộng thêm 50 ms. Receiver sử dụng anchor ban đầu và khoảng thời gian media để thiết lập lịch phát.
-
-### B7.3. Ba trạng thái của frame trong Python
-
-Trong `playout.py`, receiver phân loại frame thành ba trường hợp.
-
-| Trạng thái | Ý nghĩa                                          | Đưa vào inference   |
-| ---------- | ------------------------------------------------ | ------------------- |
-| `ok`       | Ghép đủ ảnh không muộn hơn deadline              | Có, tại lúc release |
-| `late`     | Ghép đủ nhưng đã quá deadline, trong late window | Không               |
-| `lost`     | Vẫn chưa ghép đủ khi hết thời gian theo dõi      | Không               |
-
-Late window là khoảng thời gian bổ sung dùng để phân loại ảnh đến muộn với ảnh không ghép được. Đây không phải khoảng thời gian cho phép ảnh muộn được đưa vào AI.
-
-Cấu hình mặc định của chương trình:
-
-- Playout depth: 100 ms.
-- Late window: 1000 ms.
-
-**SOURCE — `PlayoutBuffer.__init__()` trong `cn/rtp/rtp/playout.py`.** Các lần chạy có thể sử dụng giá trị khác.
-
-Một giới hạn nữa: nếu mọi packet của một frame đều bị mất, receiver không trực tiếp nhìn thấy frame đó. Cần đối chiếu log bên gửi để xác định những frame hoàn toàn không xuất hiện ở bên nhận.
-
-### B7.4. Interactive playout deadline
 
 <div id="s1b-playout">
 <style>
@@ -811,271 +320,39 @@ Một giới hạn nữa: nếu mọi packet của một frame đều bị mất
 </script>
 </div>
 
-*Ví dụ CALCULATED. Trường hợp hoàn chỉnh muộn trong phạm vi slider vẫn nằm trong late window mặc định.*
-
-Giữ thời điểm hoàn thành bằng 145 ms. Thay đổi depth từ 50 ms lên 100 ms.
-
-Ban đầu, deadline là 136.67 ms nên ảnh bị muộn. Khi tăng depth, deadline trở thành 186.67 ms và ảnh có thể được sử dụng.
-
-Tuy nhiên, receiver cũng phải đợi lâu hơn trước khi release ảnh.
-
-### B7.5. Kết quả CN-T4 — đánh đổi giữa trễ và tỷ lệ ảnh đúng hạn
-
-Trong cấu hình mạng có delay 20 ms và tham số biến thiên 20 ms theo phân bố normal, nhóm thay đổi playout depth.
-
-| Depth  | Tỷ lệ frame muộn | Capture-to-AI P50 |
-| ------ | ---------------- | ----------------- |
-| 20 ms  | 93.5%            | 37.91 ms          |
-| 50 ms  | 14.3%            | 75.32 ms          |
-| 100 ms | 0%               | 117.68 ms         |
-| 200 ms | 0%               | 216.61 ms         |
-
-**MEASURED — CN-T4, năm lần chạy mỗi cấu hình.**
+**Thử:** giữ completion 145 ms, đổi depth 50 → 100 ms. Frame chuyển từ LATE sang OK, nhưng phải đợi lâu hơn.
 
 ![CN-T4 playout trade-off](../assets/fig/plots/03_playout_tradeoff.png)
 
-Khi tăng depth, tỷ lệ frame muộn giảm. Nhưng độ trễ tăng.
+**MEASURED — CN-T4**, 5 lần mỗi cấu hình, delay 20 ms + biến thiên normal 20 ms: depth 20 → 100 ms làm late ratio 93,5% → 0%, nhưng capture-to-AI P50 tăng 37,91 → 117,68 ms. Depth 200 ms vẫn 0% late, P50 216,61 ms. Buffer không khôi phục packet mất. Kết quả không phải cam kết deadline mọi điều kiện.
 
-Đặc biệt, tăng depth từ 100 lên 200 ms không giúp giảm thêm tỷ lệ frame muộn trong điều kiện đã khảo sát, trong khi P50 tăng gần 100 ms.
+**Tự kiểm tra:** Đã ghép đủ trước hết late window nhưng sau deadline thì có đưa vào inference không? *Không.*
 
-Đây là một **trade-off (sự đánh đổi)**.
+## B5. RTCP và AIMD — phản hồi để sender thích nghi
 
-Playout buffer không khôi phục packet bị mất. Nó chỉ cho packet thêm cơ hội đến kịp trước hạn.
+Sender không tự biết receiver mất bao nhiêu packet. RTCP Receiver Report (RR) cung cấp thống kê theo nguồn: fraction lost, cumulative lost, extended highest sequence, jitter, LSR/DLSR. LSR/DLSR hỗ trợ ước lượng RTT, không suy ra chính xác one-way delay.
 
-## B8. RTCP — làm thế nào để sender biết receiver đang gặp vấn đề?
-
-### B8.1. RTP truyền ảnh, nhưng sender không biết mọi thứ ở bên nhận
-
-Hãy tưởng tượng Raspberry Pi vừa gửi 100 packet. Việc chương trình gửi xong không có nghĩa receiver đã nhận đủ 100 packet.
-
-Sender cần một cơ chế để hỏi hoặc nhận thông tin về tình trạng tiếp nhận. Đó là nhiệm vụ của **RTCP (RTP Control Protocol)**.
-
-![Receiver báo cáo tình trạng nhận](../assets/img/cn_rtcp_report.webp)
-
-*Ví dụ minh họa: receiver cung cấp thông tin về những packet quan sát được.*
-
-RTP mang dữ liệu ảnh. RTCP mang thông tin điều khiển và thống kê về quá trình truyền thông. Chúng có chức năng khác nhau, nhưng phối hợp để tạo thành một hệ thống hoàn chỉnh.
-
-### B8.2. Sender Report và Receiver Report
-
-Có hai loại báo cáo quan trọng.
-
-| Báo cáo              | Bên tạo  | Nội dung chính                                                   |
-| -------------------- | -------- | ---------------------------------------------------------------- |
-| Sender Report — SR   | Sender   | Thông tin thời gian RTP/NTP, số packet và số byte payload đã gửi |
-| Receiver Report — RR | Receiver | Mất gói, sequence mở rộng, jitter và thông tin hỗ trợ đo RTT     |
-
-Trong cấu hình mặc định của sản phẩm, chu kỳ tạo báo cáo là 1 giây.
-
-**SOURCE — `receiver.py`, `sender.py`, `rtcp.py`.**
-
-Không phải cứ mỗi packet RTP đến là receiver lập tức gửi một RR. Receiver tích lũy thống kê qua nhiều packet, sau đó gửi báo cáo định kỳ.
-
-### B8.3. Receiver tính fraction lost như thế nào?
-
-Giả sử tại một thời điểm, receiver đã theo dõi luồng RTP ổn định. Trong kỳ báo cáo mới nhất:
-
-\[ N_{\mathrm{expected}}=100 \qquad N_{\mathrm{received}}=85 \]
-
-Số packet thiếu:
-
-\[ N_{\mathrm{lost}}=100-85=15 \]
-
-Tỷ lệ mất gói:
-
-\[ p_{\mathrm{observed}}=\frac{15}{100}=0.15 \]
-
-Nhưng trường `fraction_lost` trong RTCP chỉ sử dụng 8 bit. Thay vì truyền trực tiếp số thực 0.15, chương trình mã hóa nó thành một số nguyên:
-
-\[ q=\left\lfloor256p_{\mathrm{observed}}\right\rfloor =\lfloor256\times0.15\rfloor \qquad \boxed{q=38} \]
-
-Sender nhận giá trị 38 và giải mã:
-
-\[ p_{\mathrm{decoded}}=\frac{38}{256} \qquad \boxed{p_{\mathrm{decoded}}=14.84375\%} \]
-
-**CALCULATED.**
-
-Sự khác biệt nhỏ giữa 15% và 14.84375% là do độ phân giải hữu hạn của trường dữ liệu.
-
-#### Fraction lost khác cumulative lost thế nào?
-
-Giả sử chúng ta có ba kỳ báo cáo.
-
-| Kỳ | Packet dự kiến | Packet nhận | Mất trong kỳ | Mất tích lũy |
-| -- | -------------- | ----------- | ------------ | ------------ |
-| 1  | 100            | 95          | 5            | 5            |
-| 2  | 100            | 85          | 15           | 20           |
-| 3  | 100            | 100         | 0            | 20           |
-
-Trong kỳ thứ ba, fraction lost bằng 0 vì kỳ này không mất packet. Nhưng cumulative lost vẫn bằng 20 vì những packet thiếu trước đó chưa được nhận bổ sung.
-
-Đây là hai đại lượng khác nhau.
-
-Trong mã thật, thống kê còn xử lý sequence quay vòng, khởi tạo nguồn, packet đến sai thứ tự và bản sao. Bởi vậy, thống kê RTCP không nhất thiết giống hệt cách đếm số sequence duy nhất từ toàn bộ log.
-
-**SOURCE:** `cn/rtp/rtp/rxstats.py`, `SourceStats.report()`.
-
-### B8.4. Receiver Report gồm những trường gì?
-
-| Trường                    | Ý nghĩa                                           |
-| ------------------------- | ------------------------------------------------- |
-| SSRC                      | Nguồn RTP mà báo cáo đang đề cập                  |
-| Fraction lost             | Tỷ lệ mất packet trong kỳ báo cáo, dạng số nguyên |
-| Cumulative lost           | Số packet thiếu tích lũy theo thống kê RTP        |
-| Extended highest sequence | Sequence cao nhất có tính số lần quay vòng        |
-| Interarrival jitter       | Estimate jitter theo đơn vị timestamp RTP         |
-| LSR                       | Thông tin thời gian từ Sender Report gần nhất     |
-| DLSR                      | Thời gian chờ từ lúc nhận SR đến lúc gửi RR       |
-
-LSR và DLSR hỗ trợ sender ước lượng RTT (Round-Trip Time — thời gian khứ hồi). Chúng không trực tiếp cho biết chính xác độ trễ một chiều của mạng.
-
-```mermaid
-sequenceDiagram
-  participant S as Sender
-  participant R as Receiver
-  S->>R: RTP packets
-  S->>R: Sender Report
-  Note over R: Thống kê packet và jitter, chờ đến kỳ báo cáo
-  R->>S: Receiver Report
-  Note over S: Đọc loss và jitter
-```
-
-### B8.5. RR được sử dụng để làm gì trong sản phẩm?
-
-Có hai chế độ.
-
-- **Fixed:** sender tiếp tục truyền ảnh với cấu hình cố định.
-- **AIMD:** sender sử dụng thông tin RR để điều chỉnh tham số ảnh nhằm thay đổi lượng dữ liệu cần truyền.
-
-Trong chương trình Python thực tế, bộ điều khiển sử dụng packet loss và xu hướng jitter để quyết định thay đổi JPEG quality và resolution scale.
-
-Một số quy tắc trong `abr.py`:
-
-| Điều kiện                              | Hành động                        |
-| -------------------------------------- | -------------------------------- |
-| Loss báo cáo trên 5%                   | Giảm quality và resolution scale |
-| Loss dưới 1%, jitter không tăng rõ rệt | Tích lũy báo cáo tốt             |
-| Đủ ba báo cáo tốt                      | Tăng quality và resolution scale |
-| Loss ở vùng trung gian                 | Giữ cấu hình hiện tại            |
-
-**SOURCE — `AimdController.update()`.**
-
-Ví dụ minh họa theo mã nguồn: nếu quality ban đầu bằng 75, scale bằng 1.0 và receiver báo loss 15%:
-
-\[ Q_{\mathrm{new}}=\lfloor0.7\times75\rfloor=52 \qquad s_{\mathrm{resolution,new}}=0.9\times1=0.9 \]
-
-Hai giá trị này không phải bitrate mới. Chúng là tham số mà encoder sử dụng để tạo ảnh. Kích thước JPEG thực tế sau thay đổi vẫn phụ thuộc nội dung ảnh.
-
-Trong Session 2, chúng ta sẽ học thuật toán AIMD của SimEvents. Mô hình đó điều chỉnh trực tiếp hệ số kích thước byte, với bộ quy tắc riêng.
-
-Không được sử dụng ngưỡng của Python để giải thích đồ thị AIMD trong mô hình.
-
-### B8.6. Đọc kết quả RR thực tế
+Ví dụ trong một kỳ RR: dự kiến 100 packet, nhận 85. Trường fraction lost 8 bit mã hóa \(q=\lfloor256\times0.15\rfloor=38\); giải mã \(38/256=14.84375\%\). Fraction lost của kỳ khác cumulative lost tích lũy; bản sao và packet đến muộn có thể làm thống kê thay đổi. Không nhận RR không có nghĩa loss bằng 0.
 
 ![RTCP loss theo kỳ báo cáo](../assets/fig/plots/04_rtcp_loss.png)
 
-Hình bên trái so sánh packet loss cấu hình với packet loss đo được qua RR và sequence.
+**MEASURED — CN-T3:** panel trái so sánh loss cấu hình và thống kê đo; panel phải là từng kỳ RR trong loss5/run1. Fraction lost dao động dù cấu hình không đổi.
 
-Hình bên phải biểu diễn fraction lost qua từng kỳ báo cáo trong một lần chạy CN-T3.
+Trong chế độ Fixed, tham số ảnh không thích nghi. AIMD sử dụng phản hồi để điều chỉnh JPEG quality và resolution scale. Theo `abr.py` trong archive cũ, khi loss cao thì giảm, khi đủ báo cáo tốt thì tăng dần; tham số encoder không đồng nghĩa với bitrate chính xác. Mô hình SimEvents v2 dùng bộ quy tắc riêng (Session 2).
 
-Hãy quan sát đường nét đứt ở mức 5%.
+??? info "CN-T8 — cập nhật chuẩn bị phần cứng (chưa có kết quả)"
+    **SOURCE do nhóm cung cấp —** `finish/demo-prep`, `6f0a7ce`; chưa đọc được mã mới trực tiếp. Pi dùng camera `--source shm:hea_cam`, laptop chạy receiver/controller. So sánh AIMD (`CN-T8-hw.yaml`) và Fixed Q90 (`CN-T8-hw-fixed.yaml`). `t8.py` dùng offset `steps.csv` trên hai trục thời gian riêng: first capture của sender và first arrival của receiver. Đây không phải đồng bộ clock; sai số anchor gồm startup/trễ đường truyền, **ASSUMED** nhỏ so với step 20 s. Reaction time tính sender clock, on-time và recovery theo cửa sổ receiver. Recovery là cửa sổ 1 s đầu tiên ở step 0% cuối có goodput ≥90% step đầu (ngưỡng **ASSUMED**). PASS khi on-time ABR ≥ Fixed ở step 15% **và** recovery ≤5 s. Kết quả hiện **UNKNOWN**, không được trình bày là cải thiện đã đo. Nếu FAIL, báo FAIL. Chi tiết lệnh chạy và cách đọc log sẽ ở bài thực hành/evidence.
 
-Mặc dù xác suất mất gói được cấu hình cố định, tỷ lệ mất quan sát được trong mỗi khoảng thời gian có thể thay đổi. Một kỳ có thể mất nhiều packet hơn và kỳ khác mất ít hơn.
+**Tự kiểm tra:** RR báo mất 15% thì sender có biết chính xác bitrate mới từ quality mới không? *Không, kích thước JPEG còn phụ thuộc nội dung.*
 
-Điều đó không có nghĩa cấu hình mạng đang tự thay đổi. Nó phản ánh biến động ngẫu nhiên của kết quả quan sát trong số lượng packet hữu hạn.
+## B6. Inference queue và AoI — mạng tốt vẫn có thể nhận kết quả cũ
 
-**MEASURED — CN-T3.**
+Giả sử frame đến 25 FPS (mỗi 40 ms), inference cần 100 ms. Năng lực xử lý \(\mu=1/0.1=10\) frame/s thấp hơn tốc độ đến. Hàng đợi không giới hạn sẽ tích backlog; sản phẩm thực dùng queue hữu hạn.
 
-Nếu RR bị mất trên đường phản hồi, sender không nhận được quan sát mới. Không được coi việc không nhận RR là dấu hiệu loss bằng 0.
+![FIFO và latest-value trên cùng thang thời gian](../assets/fig/plots/cn1b_queue_timing.svg)
 
-## B9. Producer–consumer — khi AI xử lý chậm hơn tốc độ ảnh đến
+**CALCULATED —** tại 100 ms FIFO lấy F2 (chờ 60 ms), latest lấy F3 (chờ 20 ms), cả hai xử lý 100 ms. Không hủy inference đang chạy. Trong `EdgeAI.submit()` FIFO đầy bỏ frame mới; latest thay frame đang chờ. Đây là queue CN sau playout, không phải toàn bộ pipeline OS.
 
-### B9.1. Vấn đề không còn nằm ở đường truyền
-
-Giả sử mạng rất tốt. Receiver nhận đủ tất cả các ảnh. Tuy nhiên, AI cần thời gian để xử lý từng ảnh.
-
-Nếu receiver cung cấp ảnh nhanh hơn khả năng xử lý của AI, ảnh sẽ bắt đầu phải chờ.
-
-```mermaid
-flowchart LR
-  P["Producer: frame hoàn chỉnh"] --> Q["Queue: frame chờ xử lý"] --> C["Consumer: inference"]
-```
-
-Producer (bên tạo công việc) cung cấp các frame hoàn chỉnh. Consumer (bên tiêu thụ công việc) thực hiện inference. Queue (hàng đợi) chứa các frame chưa được xử lý.
-
-### B9.2. Tốc độ đến và tốc độ phục vụ
-
-Gọi:
-
-- \(\lambda\): tốc độ frame đến, đơn vị frame/s.
-- \(T_s\): thời gian phục vụ một frame, đơn vị s.
-- \(\mu\): tốc độ phục vụ tối đa, đơn vị frame/s.
-
-\[ \boxed{\mu=\frac{1}{T_s}} \]
-
-Ví dụ nếu mỗi lần inference cần 100 ms:
-
-\[ T_s=0.1\text{ s} \qquad \mu=\frac{1}{0.1}=10\text{ frame/s} \]
-
-Nếu ảnh đến với tốc độ 15 FPS thì \(\lambda=15\text{ frame/s}\). Ta có \(\lambda>\mu\).
-
-Hàng đợi có xu hướng tăng nếu không loại bỏ dữ liệu.
-
-Với một mô hình đơn giản có tốc độ ổn định, hàng đợi không giới hạn và không mất ảnh, lượng công việc tồn đọng tăng khoảng:
-
-\[ 15-10=5\text{ frame/s} \]
-
-Đó là **backlog (lượng công việc tồn đọng)**.
-
-Trong sản phẩm thật, hàng đợi có giới hạn. Khi đầy, hệ thống phải quyết định bỏ ảnh nào.
-
-## B10. FIFO và latest-value
-
-![FIFO và latest-value](../assets/img/cn_fifo_vs_latest.webp)
-
-### B10.1. FIFO — giữ thứ tự đến
-
-FIFO là First In, First Out. Frame nào vào hàng đợi trước sẽ được xử lý trước.
-
-FIFO có ích khi thứ tự công việc quan trọng và cần bảo toàn các công việc đã được chấp nhận.
-
-Nhưng đối với việc quan sát một cảnh đang thay đổi, FIFO có thể làm AI xử lý những ảnh đã cũ.
-
-### B10.2. Latest-value — giữ ảnh mới nhất đang chờ
-
-Latest-value hoạt động khác. Nếu một frame mới đến trong khi đã có frame đang chờ, frame cũ đang chờ sẽ được thay thế bằng frame mới.
-
-Chú ý: latest-value không hủy frame mà AI đang xử lý. Nó chỉ thay thế frame đang chờ.
-
-Đây là một hệ thống phục vụ **non-preemptive (không ngắt công việc đang xử lý)**.
-
-### B10.3. Theo dõi từng frame trên timeline
-
-Giả sử ảnh đến mỗi 40 ms. AI cần 100 ms cho mỗi ảnh.
-
-**CALCULATED — ví dụ đơn giản, không phải cấu hình đo CN-T7.**
-
-| Frame | Thời điểm đến |
-| ----- | ------------- |
-| F1    | 0 ms          |
-| F2    | 40 ms         |
-| F3    | 80 ms         |
-| F4    | 120 ms        |
-| F5    | 160 ms        |
-| F6    | 200 ms        |
-
-Tại 100 ms:
-
-- FIFO bắt đầu xử lý F2, đã được tạo tại 40 ms.
-- Latest-value bắt đầu xử lý F3, được tạo tại 80 ms.
-
-Cả hai AI vẫn cần đúng 100 ms để xử lý ảnh.
-
-Latest-value không tăng tốc AI. Nó chọn ảnh mới hơn.
-
-### B10.4. Widget mô phỏng hai hàng đợi
-
-Widget dưới đây mô phỏng một server với thời gian phục vụ cố định, FIFO giới hạn tám vị trí chờ và latest-value một vị trí chờ. Hai bên nhận cùng một chuỗi frame.
 
 <div id="s1b-queue">
 <style>
@@ -1154,123 +431,17 @@ Nếu sự kiện trùng thời điểm: hoàn thành, nhận frame, rồi chọ
 </script>
 </div>
 
-Hãy giữ thời gian inference 100 ms, sau đó thay khoảng cách giữa các frame từ 40 lên 100 ms.
+**Thử:** period 40 → 100 ms, service 100 ms. Quan sát frame chờ, bỏ và hoàn thành. Đây là mô hình đơn giản queue hữu hạn, không phải replay CN-T7.
 
-Khi ảnh đến chậm đủ để AI xử lý kịp, lợi ích của latest-value giảm đi.
+Latency của một kết quả là khoảng từ capture đến receipt cùng clock. Nhưng thông tin vẫn già đi giữa các lần cập nhật. Gọi \(u(t)\) là thời điểm tạo của thông tin mới nhất đã nhận: \(A(t)=t-u(t)\). Mean AoI là trung bình theo thời gian, không phải trung bình latency:
 
-Khi ảnh đến nhanh hơn, latest-value có thể giảm đáng kể thời gian chờ bằng cách bỏ những ảnh cũ chưa được xử lý.
+\[\overline A=\frac{1}{T_1-T_0}\int_{T_0}^{T_1} A(t)\,dt.\]
 
-### B10.5. Implementation thực tế
+Nếu latency cố định \(L\), update period đều \(P\), trung bình trên các chu kỳ đầy đủ là \(L+P/2\). Ví dụ 100 ms latency, cập nhật mỗi 150 ms → AoI trung bình 175 ms.
 
-Trong `cn/rtp/rtp/edge_ai.py`, lớp `EdgeAI` có một worker xử lý các công việc được gửi vào hàng đợi.
 
-Logic tiếp nhận frame có thể tóm tắt bằng sơ đồ:
-
-```mermaid
-flowchart TD
-  A["Frame hoàn chỉnh được release"] --> B{"Policy latest?"}
-  B -- Có --> C{"Có frame đang chờ?"}
-  C -- Có --> D["Bỏ frame cũ đang chờ"] --> E["Đưa frame mới vào queue"]
-  C -- Không --> E
-  B -- Không --> F{"FIFO đầy?"}
-  F -- Có --> G["Bỏ frame mới"]
-  F -- Không --> E
-  E --> H["Worker lấy công việc khi rảnh"] --> I["Inference"] --> J["Gửi kết quả"]
-```
-
-Đoạn code thực tế trong `EdgeAI.submit()`:
-
-```python
-if self.policy == "latest" and self._queue:
-    skipped = self._queue.pop()
-    self._write(skipped, status="skipped")
-    self.skipped += 1
-elif len(self._queue) >= self.queue_size:
-    self._write(job, status="skipped")
-    self.skipped += 1
-    return False
-self._queue.append(job)
-```
-
-Hàng đợi FIFO mặc định chứa tối đa tám frame đang chờ. Với latest-value, logic thay thế khiến chỉ một frame được giữ lại trong hàng đợi.
-
-Frame đã được worker lấy ra xử lý không còn nằm trong hàng đợi này.
-
-## B11. Latency và Age of Information
-
-### B11.1. Latency — thời gian hoàn thành một ảnh
-
-Giả sử frame được tạo lúc 100 ms. AI hoàn thành và kết quả được trả đến thiết bị gửi tại 250 ms.
-
-Khi hai mốc thời gian được ghi trên cùng một đồng hồ:
-
-\[ L=t_{\mathrm{result}}-t_{\mathrm{capture}} =250-100=150\text{ ms} \]
-
-Đây là latency (độ trễ) của một kết quả cụ thể.
-
-Tuy nhiên, điều gì xảy ra trong khoảng thời gian chưa có kết quả mới?
-
-### B11.2. Age of Information — tuổi của thông tin đang có
-
-Giả sử kết quả mới nhất mà chúng ta đang có thuộc một ảnh được tạo lúc 100 ms. Tại thời điểm hiện tại 250 ms, tuổi thông tin là:
-
-\[ A(250)=250-100=150\text{ ms} \]
-
-Nếu đến 300 ms vẫn chưa có kết quả mới:
-
-\[ A(300)=300-100=200\text{ ms} \]
-
-Thông tin trở nên cũ dần mặc dù không có thêm công việc nào được thực hiện.
-
-Đó là **Age of Information (AoI — tuổi thông tin)**.
-
-\[ \boxed{A(t)=t-u(t)} \]
-
-Trong đó \(u(t)\) là thời điểm tạo ra thông tin mới nhất đã được nhận tại thời điểm \(t\).
-
-![AoI răng cưa](../assets/img/cn_age_of_information.webp)
-
-*AoI có dạng răng cưa, tăng khi chưa có kết quả mới và giảm khi có thông tin mới hơn.*
-
-Nếu một kết quả cũ hơn đến sau, nó không nên làm mất đi thông tin mới nhất đã có.
-
-### B11.3. Tính mean AoI bằng diện tích dưới đường cong
-
-Mean AoI không phải trung bình đơn giản của latency từng frame. Nó là trung bình theo thời gian:
-
-\[ \boxed{ \overline A= \frac{1}{T_1-T_0} \int_{T_0}^{T_1}A(t)\,dt } \]
-
-Xét ví dụ sau.
-
-| Kết quả | Capture | Result receipt | Latency |
-| ------- | ------- | -------------- | ------- |
-| R1      | 0 ms    | 100 ms         | 100 ms  |
-| R2      | 100 ms  | 200 ms         | 100 ms  |
-| R3      | 300 ms  | 400 ms         | 100 ms  |
-
-Cả ba kết quả có latency giống nhau, đều bằng 100 ms. Nhưng giữa R2 và R3, chúng ta phải chờ 200 ms mới có thông tin mới.
-
-Diện tích AoI từ 100 đến 200 ms:
-
-\[ S_1=\frac{100+200}{2}(200-100) =15000\text{ ms}^2 \]
-
-Diện tích từ 200 đến 400 ms:
-
-\[ S_2=\frac{100+300}{2}(400-200) =40000\text{ ms}^2 \]
-
-Mean AoI trong cửa sổ 100–400 ms:
-
-\[ \overline A=\frac{15000+40000}{300} \qquad \boxed{\overline A=183.33\text{ ms}} \]
-
-**CALCULATED.**
-
-Mặc dù mọi kết quả có latency bằng 100 ms, mean AoI lớn hơn 100 ms. Bởi vì giữa những lần nhận kết quả, thông tin vẫn tiếp tục cũ đi.
-
-### B11.4. Interactive AoI sawtooth
-
-Trong trường hợp lý tưởng có các kết quả định kỳ với latency không đổi:
-
-\[ \boxed{\overline A=L+\frac{T_{\mathrm{update}}}{2}} \]
+<details markdown="1">
+<summary>Thử thay đổi chu kỳ cập nhật</summary>
 
 <div id="s1b-aoi">
 <style>
@@ -1321,98 +492,35 @@ Mean AoI tính trên các chu kỳ đầy đủ.</small>
 </script>
 </div>
 
-*Đường nét đứt biểu diễn mean AoI trên các chu kỳ đầy đủ.*
-
-Hãy giữ latency không đổi và tăng khoảng cách giữa các kết quả. Mean AoI tăng lên.
-
-Điều này giải thích tại sao một hệ thống có latency thấp vẫn có thể cung cấp thông tin cũ nếu kết quả mới xuất hiện quá ít.
-
-## B12. CN-T7 — cải tiến đã được đo trên sản phẩm thật
-
-Đây là kết quả quan trọng mà chúng ta cần hiểu sau khi học FIFO, latest-value và AoI.
-
-Nhóm so sánh hai chính sách hàng đợi inference trong điều kiện thí nghiệm sử dụng synthetic AI.
-
-### B12.1. Kết quả thực tế
+</details>
 
 ![CN-T7 FIFO và latest-value](../assets/fig/plots/07_fifo_latest.png)
 
-| Đại lượng          | FIFO      | Latest-value |
-| ------------------ | --------- | ------------ |
-| Mean AI-result AoI | 623 ms    | 204 ms       |
-| AI results/s       | 17.63     | 17.52        |
-| Frames skipped     | 802       | 809          |
-| Queue wait P50     | 440.20 ms | 16.48 ms     |
-| Queue wait P95     | 461.57 ms | 31.53 ms     |
-| Capture-to-AI P50  | 599.90 ms | 175.47 ms    |
-| Capture-to-AI P95  | 621.20 ms | 191.67 ms    |
+| MEASURED — CN-T7 (5 lần/chính sách) | FIFO | Latest-value |
+|---|---:|---:|
+| Mean held-value AoI tại Pi | 623 ms | 204 ms |
+| Queue wait P50 tại laptop | 440,20 ms | 16,48 ms |
+| Capture-to-AI P50 tại Pi | 599,90 ms | 175,47 ms |
+| Kết quả/s | 17,63 | 17,52 |
 
-**MEASURED — `hw_tables.md`, CN-T7, năm lần chạy mỗi chính sách.**
+AoI giảm khoảng 67,3% (CALCULATED từ bảng). Số kết quả mỗi giây gần như không đổi: chọn việc mới hơn, không tăng năng lực inference. CN-T7 dùng synthetic AI, không chứng minh neural model chính xác hơn. P50 là trung vị, không phải cực đại. Các khoảng thời gian Pi và laptop tính riêng, không trừ timestamp thô giữa hai máy.
 
-### B12.2. Tại sao mean AoI giảm?
+**Tự kiểm tra:** Latest-value giảm thời gian tính toán mỗi inference không? *Không, nó giảm tuổi của công việc được chọn.*
 
-Hãy đọc ba đại lượng theo thứ tự.
+---
 
-**Thứ nhất: queue waiting time.** FIFO có P50 queue wait bằng 440.20 ms. Latest-value giảm xuống 16.48 ms. Điều đó cho thấy frame được lấy ra xử lý sớm hơn nhiều so với thời điểm nó vào hàng đợi.
+**Kết luận:** RTP giúp nhận dạng mảnh; reassembly đảm bảo đủ byte; playout quyết định đúng hạn; RTCP giúp thích nghi; queue quyết định thông tin nào được xử lý. Tại mỗi khối cần một metric riêng. Tiếp theo [1C — thực hành và đọc log](01-C-cn-demo.md).
 
-**Thứ hai: capture-to-result latency.** Khi thời gian chờ giảm, kết quả trả về có thể đại diện cho ảnh mới hơn.
+??? question "Luyện bảo vệ: Tại sao RTP trên UDP?"
+    Dạ, UDP không có metadata media. RTP bổ sung sequence, timestamp và nguồn; fragment header riêng cho phép ghép đúng byte JPEG. Nhóm chấp nhận bỏ ảnh không kịp hạn thay vì chờ truyền lại.
 
-**Thứ ba: mean AoI.** Nhờ các kết quả có độ tuổi thấp hơn khi được nhận, thông tin tại thiết bị gửi cũng mới hơn theo thời gian.
+??? question "Luyện bảo vệ: Tăng playout depth có luôn tốt?"
+    Dạ không. CN-T4 cho thấy ít frame muộn hơn nhưng latency tăng. Đệm không khôi phục gói đã mất, nên phải cân bằng deadline và freshness.
 
-```mermaid
-flowchart LR
-  A["Thay thế frame cũ đang chờ"] --> B["Giảm thời gian chờ của frame được chọn"] --> C["Giảm tuổi của kết quả trả về"] --> D["Giảm mean Age of Information"]
-```
+??? question "Luyện bảo vệ: Vì sao latest giảm AoI?"
+    Dạ, latest thay frame cũ đang chờ, giảm queue wait, không làm phép toán AI nhanh hơn. CN-T7 cho thấy AoI 623 → 204 ms với synthetic AI, throughput gần như không đổi.
 
-Tỷ lệ giảm AoI là:
-
-\[ \frac{623-204}{623}\times100\% \qquad \boxed{\approx67.3\%} \]
-
-**CALCULATED từ kết quả MEASURED.**
-
-### B12.3. P50 và P95 có nghĩa gì?
-
-Giả sử nhóm đo nhiều giá trị thời gian chờ. Sau đó sắp xếp chúng từ nhỏ đến lớn.
-
-- P50 là trung vị, nằm ở khoảng giữa tập dữ liệu.
-- P95 là phân vị 95%, phản ánh vùng thời gian chờ cao hơn của phần lớn mẫu.
-
-P95 không phải độ trễ lớn nhất. Mean AoI cũng không phải P50 latency. Mỗi chỉ số trả lời một câu hỏi khác nhau về hệ thống.
-
-### B12.4. Cần chú ý đồng hồ đo
-
-Trong CN-T7, mean AoI được tính từ thời điểm capture và thời điểm Pi nhận lại kết quả AI. Hai timestamp dùng để tính khoảng thời gian tổng được ghi trên Pi.
-
-Thời gian chờ và inference tại laptop được tính bằng các timestamp tại laptop.
-
-Không được trực tiếp lấy một timestamp trên laptop trừ một timestamp trên Pi nếu chưa thiết lập được quan hệ thời gian giữa hai đồng hồ.
-
-Chúng ta sẽ phân tích sâu hơn kiến trúc đo thời gian trong Phần C và Session 2, CN-T9.
-
-### B12.5. CN-T7 chứng minh được điều gì?
-
-Thí nghiệm chứng minh rằng trong workload đã khảo sát, latest-value giảm tuổi thông tin mà không làm thay đổi đáng kể số kết quả được xử lý mỗi giây.
-
-Nó không chứng minh AI thực hiện phép toán nhanh hơn.
-
-Nó cũng không chứng minh độ chính xác của mô hình neural thật được cải thiện, vì CN-T7 sử dụng synthetic inference.
-
-Đây là cải tiến về **queue management (quản lý hàng đợi)** và freshness (tính mới của thông tin).
-
-## B13. Tổng kết toàn bộ cơ chế truyền thông
-
-Sau Phần B, hãy phân biệt được bốn vấn đề kỹ thuật:
-
-| Vấn đề                       | Cơ chế xử lý                      |
-| ---------------------------- | --------------------------------- |
-| Ảnh quá lớn                  | RTP packetization                 |
-| Mất mảnh hoặc đến sai thứ tự | Sequence, byte offset, reassembly |
-| Thời gian đến không đều      | Jitter estimation và playout      |
-| AI xử lý không kịp ảnh mới   | Latest-value và quản lý freshness |
-
-RTCP cung cấp phản hồi để sender quan sát tình trạng tiếp nhận. AIMD sử dụng phản hồi đó để thích nghi.
-
-## B14. Kiểm tra hiểu bài
+### Kiểm tra tổng hợp (tùy chọn)
 
 <div class="quiz" markdown>
 <p class="quiz-q">Các packet thuộc cùng một frame thường có trường nào giống nhau?</p>
@@ -1492,16 +600,9 @@ Latest-value thay đổi chính sách hàng đợi, không tăng năng lực x�
 </div>
 </div>
 
-## B15. Câu thầy có thể hỏi
+### Nguồn đối chiếu
 
-??? question "Tại sao nhóm dùng RTP trên UDP mà không chỉ dùng UDP?"
-
-    Dạ, UDP cung cấp datagram nhưng không có sẵn thông tin về thứ tự và thời điểm media. RTP bổ sung sequence, timestamp và nhận dạng nguồn. Fragment header riêng giúp receiver xác định vị trí từng mảnh JPEG để ghép lại ảnh.
-
-??? question "Tăng playout buffer có phải lúc nào cũng tốt không?"
-
-    Dạ không. Buffer lớn cho packet thêm thời gian đến, nhưng làm tăng latency. Trong CN-T4, tăng depth từ 20 lên 100 ms làm tỷ lệ frame muộn giảm từ 93.5% xuống 0%, còn latency trung vị tăng từ 37.91 lên 117.68 ms.
-
-??? question "Tại sao latest-value giảm AoI nhưng throughput gần như không đổi?"
-
-    Dạ, AI không được tăng tốc. Chính sách latest-value giữ frame mới nhất đang chờ, giúp AI không phải xử lý quá nhiều ảnh cũ. CN-T7 đo được AoI giảm từ 623 xuống 204 ms, trong khi số kết quả mỗi giây gần như không đổi. Thí nghiệm sử dụng synthetic inference.
+- SOURCE: archive `02_COMPUTER_NETWORKS/source/coursework/cn/rtp/rtp/` (`packet.py`, `payload.py`, `playout.py`, `rxstats.py`, `abr.py`, `edge_ai.py`).
+- MEASURED: `cn/rtp/report/hw_tables.md`, CN-T2/T3/T4/T7; hình gốc trong `assets/fig/plots/`.
+- EXTERNAL SOURCE: [RFC 3550](https://www.rfc-editor.org/rfc/rfc3550), mục 5.1, 6.4.1 và phụ lục A.8.
+- CN-T8: cập nhật nhóm ngày 01/12/2026, chưa xác minh source mới/hardware output.
