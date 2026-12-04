@@ -6,232 +6,64 @@ part: A
 ---
 # Session 2 — Phần A. Nền tảng mô phỏng SimEvents
 
-**Thời gian học dự kiến:** 30–40 phút.
+**Lộ trình chính: 25–30 phút (ước tính).** Học bằng hình MATLAB thật và một thí nghiệm tương tác; bảng tra cứu, quiz tổng hợp và luyện bảo vệ có thể học sau.
 
-Ở Session 1, chúng ta đã tìm hiểu sản phẩm thật: Raspberry Pi gửi dữ liệu JPEG qua mạng, laptop nhận packet, ghép ảnh, kiểm tra deadline và đưa ảnh vào AI.
+Ở Session 1, Pi gửi ảnh JPEG, laptop ghép ảnh và xử lý AI. Nếu giảm băng thông hoặc tăng loss, kết quả sẽ thay đổi vì cả mạng, hàng đợi lẫn nội dung ảnh. Làm sao tách riêng từng nguyên nhân? Session 2 dùng SimEvents v2 để kiểm soát điều kiện: A hiểu công cụ, B đi qua mô hình, C đọc kết quả, D tổng hợp và bảo vệ.
 
-Bây giờ, chúng ta sẽ xây dựng một cách nhìn khác về chính hệ thống đó: nhìn nó dưới dạng các đối tượng di chuyển, chờ đợi, được xử lý hoặc bị loại bỏ theo thời gian.
+## A1. Từ sản phẩm thật đến mô hình
 
-Đó là cách tiếp cận của SimEvents.
+[![Mô hình CN SimEvents v2 gốc](../assets/fig/simevents/CN_simevents_v2.png)](../assets/fig/simevents/CN_simevents_v2.png)
 
-## Bản đồ Session 2
+**SOURCE — Hình xuất từ `CN_simevents_v2.slx`.** Bấm hình để phóng to. Đọc ba vùng màu:
 
-| Phần | Nội dung |
-| ---- | -------- |
-| **A — SimEvents Fundamentals** (bài này) | Hiểu entity, event, signal và các khối mô phỏng. |
-| **B — Native Model Walkthrough** | Đi qua từng subsystem, công thức và thuật toán. |
-| **C — Experimental Evidence** | Phân tích AIMD, mất gói, băng thông, playout và AoI. |
-| **D — Engineering Summary & Defence** | Tổng hợp kiến thức và chuẩn bị bảo vệ. |
+- Xanh: Frames → Sender Queue → RTP Packetizer → Serialization → Channel → Receiver → Inference.
+- Vàng: RTCP Reverse Path đưa RR từ Receiver trở lại phía sender; báo cáo cũng có thể mất hoặc trễ.
+- Tím: Observations lấy thông tin, Stateflow AIMD tính hệ số kích thước, Feedback tick chuyển hệ số về Frames; Dashboard hiển thị metric.
 
-Sau Phần A, mục tiêu là bạn có thể mở mô hình `CN_simevents_v2.slx`, nhìn vào các khối và hiểu chúng đại diện cho những cơ chế nào trong hệ thống truyền video.
+Ở mô hình, một ảnh không cần chứa pixel thật. Chỉ cần giữ thuộc tính như `size` (byte), `frame` (ID), `capture` (giây), `rtpTimestamp` (tick) và `count` (số mảnh). Các đối tượng này gọi là **entity (thực thể)**. Đây là abstraction: giữ dữ liệu cần cho bài toán loss, delay, queue và freshness, không giả lập màu sắc từng pixel.
 
-Chưa cần biết lập trình MATLAB nâng cao.
+Ví dụ ảnh 6960 B với payload 1200 B cần 6 mảnh. Một packet đầy có thêm 48 B overhead theo quy ước SimEvents v2. Tại tốc độ giả định 100 Mb/s:
 
-## A1. Tại sao cần SimEvents khi đã có sản phẩm thật?
+\[
+T_{ser}=\frac{8(1200+48)}{100\times10^6}=99.84\;\mu s.
+\]
 
-### A1.1. Hãy bắt đầu bằng một câu hỏi kỹ thuật
+**CALCULATED.** Không cần biết nội dung ảnh để tính thời gian phát bit. 100 Mb/s là tham số mô hình, không phải kết quả đo tốc độ Ethernet của Pi. Python ở Session 1 có fragment header bên trong giới hạn RTP payload; không dùng công thức đếm mảnh Python thay cho SimEvents.
 
-Giả sử nhóm muốn nghiên cứu ảnh hưởng của tốc độ đường truyền đến khả năng truyền video.
+**Tự kiểm tra:** Mô phỏng này có đánh giá được độ chính xác MobileNetV2 không? Không, ảnh và inference được trừu tượng hóa.
 
-Chúng ta có thể chạy sản phẩm với đường truyền 100 Mb/s, sau đó giảm xuống 10 Mb/s, 1 Mb/s và 0.55 Mb/s.
+## A2. Discrete-event simulation — đồng hồ nhảy theo sự kiện
 
-Nhưng nếu sử dụng sản phẩm thật, mỗi lần thử nghiệm còn có nhiều yếu tố khác thay đổi:
+Giả sử camera tạo frame tại 0, 40, 80 ms. Inference cần 50 ms/frame. Tại 0 ms, F1 bắt đầu xử lý, bộ mô phỏng lập lịch hoàn thành lúc 50 ms. F2 đến ở 40 ms phải chờ; lúc 50 ms server lấy F2 và lập lịch hoàn thành ở 100 ms. F3 đến 80 ms phải đợi đến 100 ms.
 
-- Nội dung ảnh camera.
-- Kích thước JPEG sau nén.
-- Thời điểm packet được gửi và nhận.
-- Thời gian xử lý của AI.
-- Sự biến động ngẫu nhiên của mạng.
+| Frame | Arrival | Bắt đầu | Hoàn thành | Chờ |
+|---|---:|---:|---:|---:|
+| F1 | 0 | 0 | 50 | 0 |
+| F2 | 40 | 50 | 100 | 10 |
+| F3 | 80 | 100 | 150 | 20 |
 
-Những yếu tố này làm cho việc giải thích nguyên nhân của một kết quả trở nên khó khăn hơn.
+**CALCULATED — đơn vị ms, một server FIFO, handoff tức thời.** Event calendar (lịch sự kiện) giữ các mốc đến và hoàn thành. Khi xử lý một event, lịch có thể được bổ sung event mới. Thời gian rời rạc ở đây là các lần xảy ra riêng biệt, không phải thời gian bị làm tròn thành số nguyên ms.
 
-Chúng ta cần một môi trường có thể kiểm soát các điều kiện thử nghiệm tốt hơn.
+Bấm Next event lần lượt; xem đồng hồ, hàng đợi và server. Sau đó đổi chu kỳ frame hoặc service time để kiểm tra khi nào bắt đầu có thời gian chờ.
 
-```mermaid
-flowchart LR
-  Q["Câu hỏi: băng thông, loss, deadline ảnh hưởng thế nào?"]
-  Q --> P["Sản phẩm thật: Pi, camera, mạng, AI thật"]
-  Q --> M["Mô hình SimEvents: tham số được kiểm soát"]
-  P --> P1["Xác nhận khả năng triển khai"]
-  M --> M1["Cô lập và giải thích từng cơ chế"]
-```
-
-*Sơ đồ khái niệm: cùng một bài toán truyền thông được nghiên cứu bằng hai phương pháp khác nhau.*
-
-Mô phỏng không thay thế sản phẩm thật. Nó giúp chúng ta hiểu rõ hơn các cơ chế mà sản phẩm thật đang sử dụng.
-
-### A1.2. Mô hình cần giữ lại thông tin gì?
-
-Hãy tưởng tượng một ảnh JPEG chứa 6960 byte.
-
-Trong sản phẩm thật, sender phải đọc và gửi toàn bộ 6960 byte dữ liệu ảnh.
-
-Nhưng nếu mục tiêu chỉ là nghiên cứu số packet, thời gian truyền và xác suất mất ảnh, chúng ta có thật sự cần biết màu sắc của từng pixel không?
-
-Không.
-
-```mermaid
-flowchart LR
-  J["Ảnh JPEG 6960 B: hàng nghìn pixel"] --> A["Entity trong mô hình"]
-  A --> a1["size = 6960"]
-  A --> a2["frame = 17"]
-  A --> a3["capture = 1.133 s"]
-  A --> a4["rtpTimestamp"]
-  A --> a5["count = 6"]
-```
-
-*Hình giản lược dữ liệu ảnh thành các thuộc tính cần cho mô phỏng. 6960 B là kích thước frame đại diện trong cấu hình mô hình (5 mảnh đầy 1200 B và mảnh cuối 960 B).*
-
-Trong SimEvents, chúng ta chỉ cần giữ lại những thuộc tính có ảnh hưởng đến bài toán đang nghiên cứu.
-
-| Thuộc tính     | Vì sao cần giữ lại?                   |
-| -------------- | ------------------------------------- |
-| Kích thước ảnh | Để tính số packet và thời gian truyền |
-| Frame ID       | Để biết packet thuộc ảnh nào          |
-| Capture time   | Để tính latency và AoI                |
-| RTP timestamp  | Để tính jitter và playout deadline    |
-| Fragment count | Để biết khi nào ảnh được ghép đủ      |
-
-Cách làm này được gọi là **abstraction (trừu tượng hóa)**.
-
-Nó không có nghĩa chúng ta bỏ qua các cơ chế quan trọng. Chúng ta chỉ bỏ đi những chi tiết không cần thiết cho câu hỏi đang nghiên cứu.
-
-### A1.3. Ví dụ: không cần pixel vẫn tính được thời gian truyền
-
-Giả sử mô hình nhận một packet chứa 1200 byte dữ liệu ảnh. Mỗi packet trong mô hình có thêm 48 byte overhead.
-
-Tổng kích thước:
-
-\[ L=1200+48=1248\text{ B} \]
-
-Số bit cần truyền:
-
-\[ L_{\mathrm{bit}}=1248\times8=9984\text{ bit} \]
-
-Nếu đường truyền có tốc độ \(C=100\times10^6\text{ bit/s}\), thời gian phát hết packet:
-
-\[ T_{\mathrm{ser}}=\frac{9984}{100\times10^6} \qquad \boxed{T_{\mathrm{ser}}=0.09984\text{ ms}} \]
-
-**CALCULATED — theo quy ước kích thước packet của SimEvents v2.**
-
-Trong toàn bộ phép tính này, chúng ta chỉ cần biết số byte và tốc độ đường truyền. Không cần biết nội dung ảnh là khuôn mặt, một chiếc ô tô hay một bức tường.
-
-Đó chính là lý do SimEvents phù hợp để nghiên cứu các cơ chế truyền thông này.
-
-!!! note "Hai quy ước kích thước packet"
-    Quy ước 1200 B dữ liệu + 48 B overhead là của mô hình SimEvents. Chương trình Python ở Session 1 dùng quy ước khác: payload 1200 B đã gồm 8 B fragment header (mảnh đầu thêm 4 B). Đừng trộn hai quy ước khi so sánh số liệu.
-
-### A1.4. Mô hình nghiên cứu được và không nghiên cứu được điều gì?
-
-| Có thể nghiên cứu                                   | Không thể kết luận trực tiếp                        |
-| --------------------------------------------------- | --------------------------------------------------- |
-| Packet loss ảnh hưởng đến frame loss                | Chất lượng hình ảnh sau nén                         |
-| Băng thông ảnh hưởng đến hàng đợi                   | Độ chính xác của MobileNetV2                        |
-| Jitter và deadline ảnh hưởng đến tỷ lệ ảnh đúng hạn | Camera vật lý hoạt động ổn định trong mọi điều kiện |
-| FIFO và latest-value ảnh hưởng đến AoI              | Thời gian chạy thực của AI trên mọi thiết bị        |
-| AIMD thay đổi kích thước dữ liệu                    | Hiệu quả AIMD trên phần cứng chưa kiểm thử đầy đủ   |
-
-Một mô hình tốt phải phù hợp với câu hỏi nghiên cứu của nó. Không nhất thiết phải mô phỏng mọi thứ.
-
-## A2. Discrete-event simulation — mô phỏng sự kiện rời rạc
-
-### A2.1. Hai cách nhìn một hệ thống theo thời gian
-
-Trong những môn như xử lý tín hiệu, chúng ta thường quan tâm đến một đại lượng biến thiên theo thời gian. Ví dụ, điện áp của tín hiệu hình sin:
-
-\[ v(t)=A\sin(2\pi ft) \]
-
-Tại bất kỳ thời điểm nào, chúng ta có thể xác định giá trị điện áp của tín hiệu.
-
-Nhưng trong hệ thống truyền packet, những câu hỏi quan trọng thường khác. Chúng ta muốn biết:
-
-- Packet được tạo lúc nào?
-- Packet vào hàng đợi lúc nào?
-- Packet bắt đầu truyền lúc nào?
-- Packet đến receiver lúc nào?
-- Khi nào ảnh được ghép đủ?
-
-Đó là những sự kiện xảy ra tại những thời điểm cụ thể.
-
-<svg viewBox="0 0 640 220" role="img" aria-label="Tín hiệu liên tục và các sự kiện rời rạc" style="width:100%;max-width:640px;height:auto;color:inherit">
-<text x="10" y="18" fill="currentColor" font-size="13" font-weight="700">Time-varying signal — tín hiệu biến thiên theo thời gian</text>
-<line x1="20" y1="70" x2="620" y2="70" stroke="currentColor" opacity=".4"/>
-<path d="M20 70 C 57 20, 95 20, 132 70 S 207 120, 245 70 S 320 20, 357 70 S 432 120, 470 70 S 545 20, 582 70" fill="none" stroke="#4389d8" stroke-width="2.5"/>
-<text x="10" y="135" fill="currentColor" font-size="13" font-weight="700">Discrete events — các sự kiện rời rạc của một frame</text>
-<line x1="20" y1="185" x2="620" y2="185" stroke="currentColor"/>
-<g fill="#14b8a6"><circle cx="40" cy="185" r="6"/><circle cx="150" cy="185" r="6"/><circle cx="190" cy="185" r="6"/><circle cx="420" cy="185" r="6"/><circle cx="560" cy="185" r="6"/></g>
-<g fill="currentColor" font-size="11" text-anchor="middle"><text x="40" y="165">tạo</text><text x="150" y="165">vào queue</text><text x="200" y="210">bắt đầu gửi</text><text x="420" y="165">đến receiver</text><text x="560" y="165">ghép đủ</text></g>
-</svg>
-
-SimEvents là môi trường mô phỏng các hệ thống mà những sự kiện như vậy đóng vai trò quan trọng.
-
-**Discrete-event simulation (mô phỏng sự kiện rời rạc)** tập trung vào sự thay đổi trạng thái của hệ thống khi một sự kiện xảy ra.
-
-### A2.2. Rời rạc không có nghĩa thời gian phải là số nguyên
-
-Đây là một điểm dễ hiểu nhầm. Một sự kiện có thể xảy ra tại \(t=0.0201\text{ s}\). Sự kiện tiếp theo có thể xảy ra tại \(t=0.021327\text{ s}\).
-
-Không có yêu cầu rằng mọi packet phải đến đúng vào các mốc 1 ms, 2 ms, 3 ms.
-
-Các sự kiện rời rạc vì chúng là những lần xảy ra riêng biệt. Khoảng thời gian giữa chúng không nhất thiết bằng nhau.
-
-Trong mô hình của nhóm, đường truyền có thể hoàn thành việc phát một packet sau 99.84 µs. Điều này không bị làm tròn thành 1 ms chỉ vì bộ điều khiển AIMD sử dụng chu kỳ lấy mẫu 1 ms.
-
-Hai cơ chế thời gian này khác nhau.
-
-### A2.3. Event calendar — lịch sự kiện
-
-Hãy tưởng tượng bộ mô phỏng có một lịch ghi lại những sự kiện sẽ xảy ra tiếp theo.
-
-Giả sử một máy xử lý cần 50 ms cho mỗi frame. Camera tạo ảnh mỗi 40 ms. Ban đầu, lịch có sự kiện:
-
-| Thời điểm | Sự kiện           |
-| --------- | ----------------- |
-| 0 ms      | Frame 1 xuất hiện |
-| 40 ms     | Frame 2 xuất hiện |
-| 80 ms     | Frame 3 xuất hiện |
-
-Tại thời điểm 0 ms, frame 1 bắt đầu được xử lý. Vì thời gian xử lý bằng 50 ms, bộ mô phỏng có thể xác định rằng công việc sẽ hoàn thành tại:
-
-\[ t_{\mathrm{finish}}=0+50=50\text{ ms} \]
-
-Sự kiện hoàn thành được bổ sung vào lịch. Lịch mới có thứ tự:
-
-| Thời điểm | Sự kiện            |
-| --------- | ------------------ |
-| 40 ms     | Frame 2 xuất hiện  |
-| 50 ms     | Hoàn thành Frame 1 |
-| 80 ms     | Frame 3 xuất hiện  |
-
-Tại 40 ms, frame 2 vào hàng đợi vì máy vẫn đang xử lý frame 1.
-
-Tại 50 ms, frame 1 hoàn thành. Máy có thể bắt đầu frame 2 và lập lịch hoàn thành tại 100 ms.
-
-Đó là nguyên lý của việc mô phỏng theo sự kiện.
-
-Không cần thực sự chạy một mạng neural trong 50 ms. Chỉ cần mô hình hóa thời gian phục vụ bằng việc lập lịch sự kiện hoàn thành.
-
-### A2.4. Interactive discrete-event simulation
-
-Widget này giúp bạn trực tiếp đóng vai bộ mô phỏng.
-
-Có ba frame xuất hiện tại 0, 40 và 80 ms. Mỗi frame cần 50 ms để xử lý. Máy chỉ có thể xử lý một frame tại một thời điểm.
-
-Bấm **Next event** và quan sát sự thay đổi của hàng đợi, công việc đang thực hiện và thời gian mô phỏng.
+<!-- WIDGET: discrete-event-calendar -->
 
 <div id="s2a-events">
 <style>
 #s2a-events{border:1px solid currentColor;border-radius:12px;padding:16px;margin:20px 0;color:inherit}
 #s2a-events button{color:inherit;background:transparent;border:1px solid currentColor;border-radius:6px;padding:8px 14px;cursor:pointer}
 #s2a-events button:disabled{opacity:.4;cursor:default}
-#s2a-events .s2ae-flow{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:8px;margin:16px 0}
-#s2a-events .s2ae-block{border:1px solid currentColor;border-radius:7px;padding:10px 4px;text-align:center}
+#s2a-events .s2ae-flow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr);gap:8px;margin:16px 0}
+#s2a-events .s2ae-block{border:1px solid currentColor;border-radius:7px;padding:10px 4px;text-align:center;overflow-wrap:anywhere}
 #s2a-events .s2ae-queue{background:rgba(245,158,11,.1)}
 #s2a-events .s2ae-server{background:rgba(20,184,166,.1)}
 #s2a-events .s2ae-clock{font-size:1.8em;font-weight:700}
 </style>
 <h3>Bộ mô phỏng sự kiện rời rạc</h3>
-<p>Ba frame xuất hiện tại 0, 40, 80 ms. Mỗi frame cần 50 ms xử lý.</p>
+<p>Ba frame xuất hiện cách nhau một chu kỳ. Một server xử lý từng frame, FIFO không giới hạn trong ví dụ nhỏ này.</p>
+<p><label>Chu kỳ frame: <output class="s2ae-period-val">40</output> ms<br><input class="s2ae-period" type="range" min="20" max="100" step="10" value="40" style="width:100%"></label></p>
+<p><label>Service time: <output class="s2ae-service-val">50</output> ms<br><input class="s2ae-service" type="range" min="10" max="120" step="10" value="50" style="width:100%"></label></p>
+<p><small>Đổi tham số sẽ chạy lại từ đầu; nếu trùng mốc, xử lý hoàn thành trước, sau đó arrival (theo quy tắc của widget, không phải cam kết thứ tự của MATLAB).</small></p>
 <div class="s2ae-clock" aria-live="polite"></div>
 <div class="s2ae-flow">
   <div class="s2ae-block"><strong>Generator</strong><div>3 frame</div></div>
@@ -248,22 +80,27 @@ Bấm **Next event** và quan sát sự thay đổi của hàng đợi, công vi
 <script>
 (()=>{
  const root=document.getElementById("s2a-events");
- let time,calendar,queue,busy,done,message;
+ let time,calendar,queue,busy,done,message,service;
+ const order=(a,b)=>a.t-b.t || Number(a.type!=="finish")-Number(b.type!=="finish");
  function reset(){
   time=0;
-  calendar=[0,40,80].map((t,i)=>({t,type:"arrival",id:"F"+(i+1)}));
+  const period=Number(root.querySelector(".s2ae-period").value);
+  service=Number(root.querySelector(".s2ae-service").value);
+  root.querySelector(".s2ae-period-val").textContent=period;
+  root.querySelector(".s2ae-service-val").textContent=service;
+  calendar=[0,period,2*period].map((t,i)=>({t,type:"arrival",id:"F"+(i+1)}));
   queue=[];busy=null;done=[];message="Chưa bắt đầu";
   draw();
  }
  function start(){
   if(!busy&&queue.length){
    busy=queue.shift();
-   calendar.push({t:time+50,type:"finish",id:busy});
+   calendar.push({t:time+service,type:"finish",id:busy});
   }
  }
  function next(){
   if(!calendar.length)return;
-  calendar.sort((a,b)=>a.t-b.t);
+  calendar.sort(order);
   const e=calendar.shift();
   time=e.t;
   if(e.type==="arrival"){
@@ -288,7 +125,7 @@ Bấm **Next event** và quan sát sự thay đổi của hàng đợi, công vi
   text(".s2ae-event",message);
   const list=root.querySelector(".s2ae-calendar");
   list.replaceChildren();
-  [...calendar].sort((a,b)=>a.t-b.t).forEach(e=>{
+  [...calendar].sort(order).forEach(e=>{
    const li=document.createElement("li");
    li.textContent=e.t+" ms — "+e.id+(e.type==="arrival"?" xuất hiện":" hoàn thành");
    list.appendChild(li);
@@ -302,434 +139,54 @@ Bấm **Next event** và quan sát sự thay đổi của hàng đợi, công vi
  }
  root.querySelector(".s2ae-next").onclick=next;
  root.querySelector(".s2ae-reset").onclick=reset;
+ root.querySelector(".s2ae-period").oninput=reset;
+ root.querySelector(".s2ae-service").oninput=reset;
  reset();
 })();
 </script>
 </div>
 
-Hãy chú ý hai điều:
+Thử hai cấu hình: 40/50 ms (tạo nhanh hơn xử lý) và 80/50 ms (server có thời gian rảnh). So sánh lịch hoàn thành và queue. Widget chỉ là mô hình FIFO ba frame; không tái tạo thứ tự sự kiện, giới hạn bộ nhớ hoặc toàn bộ SimEvents v2.
 
-- Đồng hồ mô phỏng nhảy từ 0 đến 40, rồi đến 50 ms. Không cần có sự kiện tại mọi mili giây.
-- Khi frame vào queue, thời gian xử lý chưa bắt đầu. Khi server rảnh, frame mới được lấy ra phục vụ.
+**Tự kiểm tra:** Tại 40 ms trong cấu hình mặc định, F2 đã bắt đầu inference chưa? Chưa, F1 vẫn đang chạy.
 
-Sau khi hiểu widget này, bạn đã có nền tảng để đọc các khối Generator, Queue và Server trong mô hình thật.
+## A3. Entity, Attribute, Event, Signal — đọc các khối thật
 
-## A3. Entity, Attribute, Event và Signal
+Một frame đang chờ là **entity**; kích thước và capture time là **attribute (thuộc tính)**; việc frame đến hoặc rời queue là **event (sự kiện)**. Hệ số kích thước AIMD là **signal (tín hiệu số học)**, không phải một packet đi qua mạng.
 
-Đây là bốn thuật ngữ quan trọng nhất để đọc mô hình SimEvents.
+[![RTP Packetizer gốc](../assets/fig/simevents/CN_simevents_v2__RTP_Packetizer.png)](../assets/fig/simevents/CN_simevents_v2__RTP_Packetizer.png)
 
-### A3.1. Entity — thực thể
+**SOURCE — subsystem RTP Packetizer.** Đọc từ trái sang phải:
 
-Một **entity (thực thể)** là một đối tượng riêng biệt di chuyển trong mô hình.
+1. `Count fragments` tính `entity.count = ceil(entity.size / payload)` và gán RTP timestamp.
+2. `Make N copies` tạo N entity bản sao; entity gốc đi vào `Original frame record` và kết thúc. Các bản sao vào `Fragment line`.
+3. `Stamp RTP header` gán fragment index, sequence, size và marker cho từng bản sao. Với 6960 B, 5 mảnh đầu 1200 B, mảnh cuối 960 B.
 
-Trong dự án, entity có thể đại diện cho:
+Đây là ví dụ **event action**: mã MATLAB nhỏ chạy khi entity vào một block. Hai server tính metadata có service time bằng 0 trong mô hình; điều này không chứng minh code Python thật chạy mất 0 giây.
 
-- Một frame JPEG.
-- Một RTP packet.
-- Một RTCP Receiver Report.
+| Khối native | Vai trò trong mô hình |
+|---|---|
+| Entity Generator | Sinh frame hoặc RR theo lịch |
+| Entity Queue | Giữ entity chờ downstream nhận |
+| Entity Server | Giữ entity trong service time, ví dụ serializer hoặc inference |
+| Entity Replicator | Tạo N bản sao từ frame |
+| Entity Output Switch | Chọn nhánh, ví dụ drop/pass |
+| Entity Terminator | Kết thúc entity; có thể là packet mất hoặc kết quả AI đã ghi |
+| Entity Transport Delay | Mô hình thời gian vận chuyển, ví dụ phần delay bảo đảm trong Channel |
 
-Ví dụ, tại một thời điểm, trong hệ thống có thể tồn tại một frame đang chờ ở sender, sáu packet đang đi qua mạng và một frame khác đang được AI xử lý.
+Queue capacity là số vị trí **chờ**, server capacity là số entity có thể được phục vụ đồng thời. Ba frame chờ và một frame đang xử lý là bốn frame chưa hoàn thành. Queue đầy có thể gây blocking hoặc drop/overwrite tùy cấu hình; không mặc định mọi queue đều bỏ gói.
 
-Đó là nhiều entity khác nhau. Mỗi entity có thông tin và trạng thái riêng.
+**Tự kiểm tra:** Tạo 6 entity packet từ 1 entity frame là nhiệm vụ của block nào? Entity Replicator; server sau đó gán metadata riêng.
 
-### A3.2. Attribute — thuộc tính của entity
+## A4. Ba nhịp thời gian và vòng phản hồi
 
-Entity không chỉ là một hình chữ nhật trống di chuyển giữa các khối. Nó mang theo thông tin được gọi là **attribute (thuộc tính)**.
+Nhìn lại mô hình A1: dữ liệu đi theo sự kiện; AIMD đọc báo cáo theo signal. Có ba lịch khác nhau:
 
-Ví dụ, một packet entity có thể chứa:
-
-| Attribute      | Giá trị minh họa | Ý nghĩa                |
-| -------------- | ---------------- | ---------------------- |
-| `frame`        | 1                | Thuộc frame số 1       |
-| `seq`          | 2                | Sequence number        |
-| `fragment`     | 3                | Mảnh thứ ba            |
-| `count`        | 6                | Tổng số mảnh cần thiết |
-| `size`         | 1200             | Số byte dữ liệu        |
-| `rtpTimestamp` | 0                | Thời gian media        |
-| `marker`       | 0                | Chưa phải mảnh cuối    |
-
-Khi packet đi từ sender đến receiver, các khối có thể bổ sung thêm thuộc tính. Ví dụ:
-
-```mermaid
-flowchart LR
-  P["Packet: frame, seq, size"] --> C["Channel: thêm sentAt, route"] --> R["Receiver: thêm arrival, jitterMs, deadline"]
-```
-
-Như vậy, một entity vừa mang thông tin ban đầu, vừa có thể mang thêm các kết quả được tính trong quá trình mô phỏng.
-
-Trong Phần B, chúng ta sẽ học đầy đủ cấu trúc 18 trường `CNSE2Entity` của mô hình.
-
-### A3.3. Event — sự kiện xảy ra với entity
-
-Cần phân biệt entity với event.
-
-- Frame 1 là một entity.
-- Việc frame 1 được sinh tại 0 ms là một event.
-- Frame 1 bắt đầu được xử lý tại 10 ms là một event khác.
-- Frame 1 hoàn thành tại 60 ms lại là một event khác.
-
-| Entity                                         | Event                                    |
-| ---------------------------------------------- | ---------------------------------------- |
-| Đối tượng được mô phỏng                        | Điều xảy ra tại một thời điểm            |
-| Có thể tồn tại trong nhiều khối theo thời gian | Có thời điểm xảy ra cụ thể               |
-| Mang attribute                                 | Có thể kích hoạt việc cập nhật attribute |
-
-Một entity có thể trải qua rất nhiều event trong vòng đời của nó.
-
-### A3.4. Signal — tín hiệu số học
-
-Signal trong Simulink mang một giá trị số hoặc một tập giá trị số.
-
-Ví dụ, AIMD xuất ra hệ số kích thước frame \(r=0.8\).
-
-Số 0.8 không phải một packet được gửi qua mạng. Nó là tín hiệu điều khiển kích thước của những frame được sinh tiếp theo.
-
-<svg viewBox="0 0 640 130" role="img" aria-label="Đường entity và đường signal" style="width:100%;max-width:640px;height:auto;color:inherit">
-<text x="10" y="22" fill="currentColor" font-size="13" font-weight="700">Entity connection — đường thực thể</text>
-<line x1="20" y1="45" x2="600" y2="45" stroke="#4389d8" stroke-width="4" marker-end="url(#s2a-ar1)"/>
-<g fill="#4389d8"><rect x="80" y="35" width="40" height="20" rx="3"/><rect x="250" y="35" width="40" height="20" rx="3"/><rect x="420" y="35" width="40" height="20" rx="3"/></g>
-<text x="10" y="90" fill="currentColor" font-size="13" font-weight="700">Signal connection — đường tín hiệu</text>
-<line x1="20" y1="112" x2="600" y2="112" stroke="#b45309" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#s2a-ar2)"/>
-<text x="300" y="106" fill="currentColor" font-size="12" text-anchor="middle">r = 0.8</text>
-<defs><marker id="s2a-ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#4389d8"/></marker><marker id="s2a-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#b45309"/></marker></defs>
-</svg>
-
-*Hai kiểu đường kết nối được minh họa bằng màu khác nhau để dễ phân biệt. Đây không phải quy ước màu bắt buộc của MATLAB.*
-
-Trong mô hình của nhóm, hai loại đường kết nối phối hợp với nhau.
-
-Entity mang các frame, packet và báo cáo qua những cơ chế truyền thông.
-
-Signal mang hệ số điều khiển, vector báo cáo đã được lấy mẫu và các chỉ số hiển thị.
-
-#### Một ví dụ kết nối hai loại dữ liệu
-
-Giả sử AIMD vừa giảm scale từ 1.0 xuống 0.8. Một frame có kích thước cơ sở 6960 B được sinh sau thời điểm điều chỉnh. Kích thước mới là:
-
-\[ S=\operatorname{round}(6960\times0.8) \qquad S=5568\text{ B} \]
-
-Số 0.8 là signal. Frame mang thuộc tính `size = 5568` là entity.
-
-Như vậy, signal có thể ảnh hưởng đến nội dung của những entity được sinh trong tương lai.
-
-## A4. Bảy khối cơ bản của SimEvents
-
-Trước khi mở toàn bộ mô hình, chúng ta cần hiểu từng loại khối cơ bản.
-
-Nếu hiểu được bảy khối này, bạn sẽ thấy hầu hết các subsystem trong Phần B chỉ là sự kết hợp của những cơ chế khá đơn giản.
-
-### A4.1. Entity Generator — khối sinh thực thể
-
-Generator có nhiệm vụ tạo ra entity tại những thời điểm được xác định.
-
-Ví dụ, nếu camera hoạt động ở 15 FPS thì Generator sinh một frame mới sau mỗi khoảng thời gian danh định:
-
-\[ T_f=\frac{1}{15}=0.066667\text{ s} \]
-
-- **Đầu vào:** lịch tạo entity và các tham số.
-- **Hoạt động:** sinh entity mới, gán những thuộc tính ban đầu.
-- **Đầu ra:** từng entity xuất hiện theo thời gian.
-
-Trong mô hình thật, có hai Generator đặc biệt quan trọng:
-
-| Tên khối                  | Entity được tạo | Chu kỳ                     |
-| ------------------------- | --------------- | -------------------------- |
-| `Frame clock`             | Frame ảnh       | \(1/f_{\mathrm{frame}}\)   |
-| `RTCP report clock (1 s)` | Receiver Report | 1 s                        |
-
-**SOURCE — `build_cn_simevents_v2.m`, các subsystem Frames và Receiver.**
-
-Hai Generator hoạt động theo hai lịch khác nhau. Không phải cứ sinh một frame thì phải sinh một RR.
-
-### A4.2. Entity Queue — hàng đợi
-
-Queue giữ những entity chưa thể tiếp tục đi sang khối tiếp theo.
-
-Giả sử AI đang xử lý frame F1. Các frame F2, F3 và F4 xuất hiện trong thời gian đó. Nếu chúng không bị loại bỏ, chúng cần một nơi để chờ.
-
-```mermaid
-flowchart LR
-  subgraph QU["Queue: 3 frame chờ"]
-    F2["F2"] --- F3["F3"] --- F4["F4"]
-  end
-  QU --> SV["Server: đang xử lý F1"]
-```
-
-Capacity (sức chứa) của queue cho biết có thể giữ bao nhiêu entity đang chờ.
-
-Trong ví dụ trên, có ba frame trong queue và một frame trong server. Nếu queue capacity bằng ba, queue đang đầy mặc dù tổng số frame chưa hoàn thành là bốn.
-
-Trong mô hình, queue có thể được cấu hình với các chính sách khác nhau:
-
-- FIFO: lấy entity cũ nhất đang chờ.
-- Latest-value: giữ entity mới nhất đang chờ.
-- Infinite capacity: không đặt giới hạn số entity chờ trong khối.
-
-Queue không tự làm AI xử lý nhanh hơn. Nó quyết định các công việc được lưu và chuyển tiếp như thế nào.
-
-**Vị trí trong mô hình thật:**
-
-| Khối                   | Loại entity chờ                   |
-| ---------------------- | --------------------------------- |
-| `Frame FIFO or latest` | Frame trước packetizer            |
-| `Fragment line`        | Các bản sao đang chờ gán metadata |
-| `Packet FIFO`          | RTP packet trước đường truyền     |
-| `AI waiting frames`    | Frame hoàn chỉnh trước inference  |
-
-### A4.3. Entity Server — khối phục vụ thực thể
-
-Tên Server trong SimEvents dễ khiến người học nghĩ đến một máy chủ mạng. Nhưng ở đây, Entity Server có ý nghĩa rộng hơn.
-
-Nó đại diện cho một cơ chế giữ hoặc xử lý entity trong một khoảng thời gian.
-
-Nếu entity bắt đầu được phục vụ tại \(t_s\), với thời gian phục vụ \(T_s\), thì thời điểm hoàn thành là:
-
-\[ \boxed{t_{\mathrm{finish}}=t_s+T_s} \]
-
-Ví dụ: \(t_{\mathrm{finish}}=100+50=150\text{ ms}\).
-
-#### Server capacity khác queue capacity
-
-Server capacity cho biết số entity có thể được phục vụ đồng thời. Queue capacity cho biết số entity có thể chờ.
-
-Đây là hai tham số hoàn toàn khác nhau.
-
-#### Một khối Server có thể đại diện cho nhiều cơ chế
-
-| Server trong mô hình         | Ý nghĩa thời gian phục vụ                   |
-| ---------------------------- | ------------------------------------------- |
-| `Sender processing`          | Thời gian xử lý tại sender được cấu hình    |
-| `Link serializer`            | Thời gian phát các bit của packet           |
-| `Per-packet delay remainder` | Phần thời gian còn lại của quá trình truyền |
-| `Playout buffer`             | Thời gian giữ packet đến deadline           |
-| `Inference service`          | Thời gian xử lý AI được cấu hình            |
-
-#### Server có service time bằng 0 là gì?
-
-Một số Server không được dùng để tạo độ trễ. Chúng được dùng làm nơi thực hiện một phép tính hoặc cập nhật attribute.
-
-Ví dụ `Count fragments` tính:
-
-\[ N=\left\lceil\frac{S}{L}\right\rceil \]
-
-Sau đó gán kết quả cho entity.
-
-Service time của khối này bằng 0 vì phép tính chia mảnh không được mô hình hóa thành một khoảng thời gian xử lý riêng ở đó.
-
-Điều này không có nghĩa MATLAB thực thi phép tính trong đúng 0 giây ngoài đời thật. Nó chỉ có nghĩa thời gian mô phỏng không tăng vì thao tác đó.
-
-### A4.4. Entity Replicator — khối nhân bản thực thể
-
-Giả sử một frame cần được chia thành sáu RTP packet. Trước hết, mô hình tính số lượng packet cần thiết. Sau đó, Replicator tạo ra sáu bản sao của frame entity.
-
-```mermaid
-flowchart LR
-  F["Frame: size = 6960"] --> C["Count fragments: count = 6"] --> R["Make N copies"]
-  R --> c1["bản sao 1"]
-  R --> c2["bản sao 2"]
-  R --> c3["..."]
-  R --> c6["bản sao 6"]
-  c1 --> S["Stamp RTP header: seq, fragment, size, marker"]
-  c2 --> S
-  c3 --> S
-  c6 --> S
-```
-
-Có một chi tiết rất quan trọng: Replicator chỉ nhân bản entity. Nó chưa tự biến các bản sao thành sáu packet có đúng kích thước và sequence.
-
-Nhiệm vụ đó thuộc về khối tiếp theo, `Stamp RTP header`.
-
-Trong mô hình thật, Replicator có tên `Make N copies`. Số bản sao được lấy từ attribute `count`.
-
-**SOURCE — `build_cn_simevents_v2.m`, subsystem RTP Packetizer.**
-
-### A4.5. Entity Output Switch — khối chuyển hướng thực thể
-
-Một packet đi qua Channel có thể sống sót hoặc bị mất. Hai kết quả đó cần dẫn đến hai đường khác nhau.
-
-Output Switch chọn đường đi của entity. Trong mô hình thật, các Output Switch sử dụng attribute `route` để chọn cổng đầu ra.
-
-Bản thân Switch không nhất thiết tính xác suất mất gói. Phép tính có thể được thực hiện tại Server trước nó. Server gán `route`, sau đó Switch đọc giá trị này và chuyển entity sang nhánh tương ứng.
-
-Ví dụ:
-
-```mermaid
-flowchart LR
-  P["Packet"] --> D["Seeded loss draw: gán route"] --> SW{"Loss route"}
-  SW -- "route = 1" --> OK["Tiếp tục tới delay và receiver"]
-  SW -- "route = 2" --> X["Netem drops"]
-```
-
-**SOURCE — `build_cn_simevents_v2.m`, subsystem Channel.**
-
-Đây là cách khối Channel phân tách quyết định mất gói khỏi việc định tuyến entity.
-
-### A4.6. Entity Terminator — kết thúc vòng đời entity
-
-Terminator là nơi entity được loại khỏi dòng mô phỏng. Điều này không phải lúc nào cũng có nghĩa entity gặp lỗi.
-
-Hãy phân biệt hai ví dụ:
-
-| Terminator    | Ý nghĩa |
-| ------------- | ------- |
-| `Netem drops` | Packet bị mất trong Channel. Entity không đến receiver. |
-| `AI result`   | Inference hoàn thành. Thời điểm kết quả được ghi lại, rồi entity kết thúc vòng đời. |
-
-Cả hai đều sử dụng Entity Terminator. Một trường hợp đại diện cho thất bại. Trường hợp còn lại đại diện cho việc hoàn thành nhiệm vụ.
-
-Vì vậy, khi đọc Terminator, hãy đọc tên khối và sự kiện gắn với nó trước khi kết luận ý nghĩa.
-
-### A4.7. Entity Transport Delay — khối mô phỏng thời gian di chuyển
-
-Đây là khối đại diện cho thời gian entity đi từ một vị trí đến vị trí tiếp theo.
-
-Giả sử hai packet được đưa lên đường truyền tại hai thời điểm khác nhau:
-
-- P1 bắt đầu di chuyển tại 0 ms.
-- P2 bắt đầu di chuyển tại 2 ms.
-
-Cả hai đều cần 20 ms để tới receiver. P1 đến tại \(0+20=20\text{ ms}\). P2 đến tại \(2+20=22\text{ ms}\).
-
-Hai packet có thể cùng đang di chuyển trong mạng. Transport Delay không bắt P2 phải đợi P1 đến đích rồi mới bắt đầu di chuyển.
-
-Đây là khác biệt quan trọng so với Link serializer chỉ phục vụ một packet tại một thời điểm.
-
-Trong Phần B, chúng ta sẽ phân tích vì sao Channel thật còn có `Guaranteed delay (s)` và `Per-packet delay remainder`, thay vì chỉ sử dụng một khối delay đơn giản.
-
-### A4.8. Bảng ghi nhớ bảy khối
-
-| Khối                   | Hãy nghĩ đến                                            |
-| ---------------------- | ------------------------------------------------------- |
-| Entity Generator       | Nguồn tạo đối tượng                                     |
-| Entity Queue           | Khu vực chờ                                             |
-| Entity Server          | Nơi xử lý hoặc giữ đối tượng trong một khoảng thời gian |
-| Entity Replicator      | Máy tạo nhiều bản sao                                   |
-| Entity Output Switch   | Ngã rẽ quyết định đường đi                              |
-| Entity Terminator      | Điểm kết thúc                                           |
-| Entity Transport Delay | Thời gian di chuyển                                     |
-
-Đừng học thuộc hình dạng icon của từng khối trước. Hãy hiểu nhiệm vụ của chúng. Khi nhiệm vụ đã rõ, việc đọc hình MATLAB sẽ dễ hơn rất nhiều.
-
-## A5. Mở mô hình SimEvents thật của dự án
-
-Bây giờ chúng ta đã đủ kiến thức nền để nhìn vào toàn bộ mô hình. Đây là **hình gốc được xuất từ MATLAB**, không phải sơ đồ vẽ lại.
-
-[![Mô hình CN SimEvents v2](../assets/fig/simevents/CN_simevents_v2.png)](../assets/fig/simevents/CN_simevents_v2.png)
-
-*Bấm vào hình để mở hình gốc và phóng to các khối.*
-
-**SOURCE — `CN_simevents_v2.slx`, `build_cn_simevents_v2.m` và hình xuất từ mô hình.**
-
-Nếu nhìn toàn bộ hình ngay lập tức, bạn có thể cảm thấy có quá nhiều đường nối. Thực ra, chúng ta chỉ cần chia nó thành ba vùng.
-
-### A5.1. Vùng màu xanh — đường truyền dữ liệu RTP
-
-Đây là hàng ngang trên cùng trong mô hình.
-
-```mermaid
-flowchart LR
-  A["Frames: tạo frame ảnh"] --> B["Sender Queue: frame chờ gửi"] --> C["RTP Packetizer: chia thành packet"] --> D["Serialization: thời gian phát bit"] --> E["Channel: mất gói và trễ"] --> F["Receiver: jitter, deadline, ghép ảnh"] --> G["Inference: chờ và xử lý ảnh"]
-```
-
-Hãy đọc từ trái sang phải trong hình MATLAB. Đó chính là đường đi của dữ liệu video.
-
-#### Theo dõi số lượng entity
-
-Có một điều rất đáng chú ý: số lượng entity không được bảo toàn khi đi qua toàn bộ hệ thống.
-
-Ví dụ, một frame đi vào RTP Packetizer có thể tạo ra sáu packet. Channel có thể làm mất một packet. Khi đến Receiver, năm packet còn lại không đủ để ghép một frame hoàn chỉnh.
-
-```mermaid
-flowchart LR
-  F["1 frame"] --> P["6 packet"] --> C["Channel mất 1"] --> R["5 packet đến"] --> X["0 frame hoàn chỉnh"]
-```
-
-*CALCULATED — Ví dụ một frame bị mất một mảnh bắt buộc.*
-
-Đây là lý do cần thống kê packet và frame riêng biệt.
-
-### A5.2. Vùng màu vàng — đường phản hồi RTCP
-
-Hãy nhìn xuống hàng thứ hai trong hình MATLAB. Khối Receiver có hai đầu ra:
-
-- `Playout`: chuyển frame hoàn chỉnh đúng hạn đến Inference.
-- `RTCP RR`: chuyển báo cáo về phía sender.
-
-Hai đầu ra này đại diện cho hai loại entity có nhiệm vụ khác nhau.
-
-Trong mô hình, báo cáo RR được tạo theo chu kỳ 1 giây. Sau khi tạo, RR không xuất hiện ngay tại sender. Nó phải đi qua RTCP Reverse Path.
-
-```mermaid
-flowchart LR
-  R["Receiver: tạo RR mỗi 1 s"] --> RP["RTCP Reverse Path: có thể mất hoặc trễ"] --> O["Observations"] --> A["AIMD"]
-```
-
-Báo cáo có thể bị mất hoặc đến muộn tùy theo cấu hình đường phản hồi.
-
-Đây là một điểm quan trọng của hệ thống thích nghi: **sender không biết trực tiếp trạng thái mạng. Nó chỉ biết những gì được receiver báo cáo và những báo cáo mà nó thực sự nhận được.**
-
-### A5.3. Vùng màu tím — điều khiển AIMD và quan sát
-
-Phần dưới của mô hình có các khối `Observations`, `Adaptive enabled`, `AIMD`, `Feedback tick`, `Scope signals`, `Dashboard` và `Dashboard trace`.
-
-Chúng không trực tiếp truyền các packet video. Chúng thu thập thông tin, cập nhật hệ số điều khiển và hiển thị kết quả.
-
-#### Khối Observations làm gì?
-
-Observations sử dụng lớp `CNSE2Monitor`. Nhiệm vụ của nó là lấy thông tin từ các sự kiện đã xảy ra trong mô hình và xuất chúng dưới dạng signal.
-
-Ví dụ, khi có một Receiver Report mới đến sender, Observations cung cấp vector báo cáo cho AIMD xử lý.
-
-Nếu không có báo cáo mới, Observations xuất một vector có cờ valid bằng 0. Đây là cách phân biệt:
-
-- Không có RR mới.
-- Có RR mới báo loss bằng 0.
-
-Hai trường hợp không giống nhau.
-
-#### Adaptive enabled làm gì?
-
-Đây là tín hiệu cho biết có bật điều khiển thích nghi hay không.
-
-Nếu tắt, mô hình giữ scale cố định bằng 1. Nếu bật, AIMD có thể thay đổi scale khi nhận được báo cáo phù hợp.
-
-Nhờ đó, nhóm có thể chạy hai cấu hình thử nghiệm: Fixed-rate và Adaptive-rate. Các điều kiện mạng khác có thể được giữ nguyên để khảo sát ảnh hưởng của việc điều chỉnh kích thước frame.
-
-## A6. Ba nhịp thời gian trong cùng một mô hình
-
-Đây là phần rất quan trọng trước khi học AIMD.
-
-Nhiều bạn nhìn thấy Feedback tick bằng 1 ms rồi nghĩ rằng camera, packet và RTCP đều hoạt động theo chu kỳ 1 ms. Thực tế không phải vậy.
-
-### A6.1. Frame clock — nhịp sinh ảnh
-
-Với 15 FPS:
-
-\[ T_{\mathrm{frame}}=\frac{1}{15}=66.67\text{ ms} \]
-
-Frame mới xuất hiện theo lịch của Generator.
-
-### A6.2. Packet events — sự kiện truyền packet
-
-Thời điểm packet hoàn thành serialization hoặc đến receiver phụ thuộc vào kích thước packet, tốc độ đường truyền, hàng đợi và delay được cấu hình.
-
-Những sự kiện này không có một chu kỳ cố định chung. Một packet có thể đến lúc 20.138 ms. Packet khác có thể đến lúc 20.265 ms.
-
-### A6.3. Feedback tick — nhịp điều khiển
-
-Khối Observations, AIMD và Feedback tick hoạt động với chu kỳ lấy mẫu 1 ms:
-
-\[ T_{\mathrm{control}}=0.001\text{ s} \qquad f_{\mathrm{control}}=\frac{1}{0.001}=1000\text{ Hz} \]
-
-**SOURCE/CALCULATED — `CNSE2Monitor.m` và cấu hình Stateflow trong `build_cn_simevents_v2.m`.**
-
-Nhưng Receiver Report chỉ được sinh theo chu kỳ 1 giây. Hãy phân biệt hai tốc độ:
-
-\[ T_{\mathrm{RR}}=1\text{ s} \qquad T_{\mathrm{control}}=1\text{ ms} \]
-
-Trong một giây, khối điều khiển được lấy mẫu khoảng 1000 lần. Điều này không có nghĩa nó được phép tăng hoặc giảm rate 1000 lần dựa trên một RR duy nhất.
-
-Nó chỉ cập nhật thuật toán khi có một báo cáo mới hợp lệ.
+| Lịch | Giá trị cơ sở | Ý nghĩa |
+|---|---|---|
+| Frame clock | 15 FPS → 66,67 ms | Tạo ảnh |
+| Packet events | Không có chu kỳ chung | Phụ thuộc size, serialization, queue, channel |
+| Feedback tick / RR | 1 ms / 1 s | Lấy mẫu điều khiển / sinh báo cáo |
 
 <svg viewBox="0 0 640 200" role="img" aria-label="Ba nhịp thời gian trong một giây" style="width:100%;max-width:640px;height:auto;color:inherit">
 <g fill="currentColor" font-size="12">
@@ -745,271 +202,103 @@ Nó chỉ cập nhật thuật toán khi có một báo cáo mới hợp lệ.
 <g fill="#4389d8"><rect x="178" y="26" width="4" height="14"/><rect x="206" y="26" width="4" height="14"/><rect x="234" y="26" width="4" height="14"/><rect x="262" y="26" width="4" height="14"/><rect x="290" y="26" width="4" height="14"/><rect x="318" y="26" width="4" height="14"/><rect x="346" y="26" width="4" height="14"/><rect x="374" y="26" width="4" height="14"/><rect x="402" y="26" width="4" height="14"/><rect x="430" y="26" width="4" height="14"/><rect x="458" y="26" width="4" height="14"/><rect x="486" y="26" width="4" height="14"/><rect x="514" y="26" width="4" height="14"/><rect x="542" y="26" width="4" height="14"/><rect x="570" y="26" width="4" height="14"/><rect x="598" y="26" width="4" height="14"/></g>
 </svg>
 
-*SOURCE/CALCULATED — Lịch danh định trong một giây. Thời điểm RR thực sự đến còn phụ thuộc đường phản hồi.*
+**SOURCE/CALCULATED — các nhịp danh định, không phải trace.** RR đến sender còn phụ thuộc reverse path. `CNSE2Monitor` xuất một RR đang chờ mỗi tick khi có báo cáo mới; nếu không có thì xuất vector 0 (valid=0). Stateflow chỉ xử lý luật AIMD khi RR hợp lệ và adaptive được bật. Vì vậy 1000 tick/s không có nghĩa 1000 lần thay đổi rate/s từ một RR.
 
-### A6.4. Tại sao có khối Feedback tick \(1/z\)?
+`Feedback tick` là Unit Delay với sample time 1 ms, initial condition 1:
 
-Khối này là Unit Delay (trễ một mẫu). Nó nhận rate từ AIMD, giữ lại và cung cấp giá trị đó ở lần lấy mẫu tiếp theo. Với chu kỳ 1 ms:
+\[
+r_{out}[k]=r_{in}[k-1].
+\]
 
-\[ \boxed{r_{\mathrm{out}}[k]=r_{\mathrm{in}}[k-1]} \]
+Nếu AIMD đổi 1 → 0,8 tại tick k, tín hiệu qua Unit Delay nhận 0,8 tại k+1. Đây là trễ của **signal scale**, không phải buffer 1 ms cho RTP. Khối này đưa giá trị mẫu trước vào vòng phản hồi. Khi adaptive tắt từ đầu, scale giữ ở 1 theo cấu hình Fixed.
 
-Ví dụ, nếu AIMD thay đổi rate tại một lần cập nhật:
+**Tự kiểm tra:** Packet mất 99,84 µs serialization có bị làm tròn thành 1 ms vì AIMD không? Không, hai cơ chế thời gian khác nhau.
 
-| Lần lấy mẫu | AIMD output | Feedback tick output |
-| ----------- | ----------- | -------------------- |
-| \(k=0\)     | 1.0         | 1.0                  |
-| \(k=1\)     | 0.8         | 1.0                  |
-| \(k=2\)     | 0.8         | 0.8                  |
-| \(k=3\)     | 0.8         | 0.8                  |
+## A5. Thiết lập thí nghiệm — vì sao phải lưu seed và cửa sổ đo?
 
-**CALCULATED — ví dụ minh họa Unit Delay.**
+Thay vì vẽ lại model, nhóm thay cấu hình. Giá trị cơ sở trong `+course/defaults.m`: FPS 15, payload 1200 B, link rate 100 Mb/s, loss/delay/jitter 0, playout depth 50 ms, latest, FIFO capacity 8 nếu chọn FIFO, inference service 12,5 ms, adaptive false. Các chiến dịch A/B/C ghi đè tham số theo câu hỏi.
 
-Khối này làm cho đường phản hồi có quan hệ nhân quả theo từng lần lấy mẫu. Nó tránh việc các giá trị phụ thuộc lẫn nhau tức thời trong vòng điều khiển.
+!!! warning "Hai biến rate"
+    `c.rate` là tốc độ link (bit/s); `rate` của AIMD là hệ số không đơn vị nhân kích thước frame. Không nhầm hai đại lượng.
 
-Không được hiểu \(1/z\) là bộ đệm 1 ms cho các RTP packet. Nó chỉ tác động lên **signal rate**.
+Giả sử cấu hình mất gói 5%. Mỗi lần chạy hữu hạn không nhất thiết mất đúng 5%. Mô hình dùng seed riêng cho kích thước frame (+100), loss (+200), delay (+300), reverse loss (+600) và reverse delay (+700). Cùng seed và cùng cấu hình giúp lặp lại thí nghiệm; thay đổi packet count có thể thay đổi thứ tự sử dụng mẫu ngẫu nhiên.
 
-## A7. Tham số mô hình và cách thiết lập thí nghiệm
 
-### A7.1. Một mô hình có thể tạo ra nhiều thí nghiệm
+<svg viewBox="0 0 640 220" role="img" aria-label="Sequence loss của ba seed: 4,33%, 6,09%, 4,20%" style="width:100%;height:auto;max-width:640px">
+<g fill="currentColor" font-size="13"><text x="12" y="18" font-weight="bold">Sequence loss (%) — Stage A</text><text x="48" y="194" text-anchor="end">0</text><line x1="56" y1="190" x2="620" y2="190" stroke="currentColor" opacity=".2"/><text x="48" y="154" text-anchor="end">2</text><line x1="56" y1="150" x2="620" y2="150" stroke="currentColor" opacity=".2"/><text x="48" y="114" text-anchor="end">4</text><line x1="56" y1="110" x2="620" y2="110" stroke="currentColor" opacity=".2"/><text x="48" y="74" text-anchor="end">6</text><line x1="56" y1="70" x2="620" y2="70" stroke="currentColor" opacity=".2"/></g>
+<line x1="56" y1="90" x2="620" y2="90" stroke="#b45309" stroke-dasharray="5 4"/><text x="616" y="84" fill="#b45309" font-size="12" text-anchor="end">5% cấu hình</text>
+<rect x="114" y="103.467" width="72" height="86.533" fill="#4389d8"/><text x="150" y="95.467" fill="currentColor" text-anchor="middle" font-size="13">4.33%</text><text x="150" y="210" fill="currentColor" font-size="13" text-anchor="middle">Seed 1</text><rect x="294" y="68.271" width="72" height="121.729" fill="#4389d8"/><text x="330" y="60.271" fill="currentColor" text-anchor="middle" font-size="13">6.09%</text><text x="330" y="210" fill="currentColor" font-size="13" text-anchor="middle">Seed 17</text><rect x="474" y="105.905" width="72" height="84.095" fill="#4389d8"/><text x="510" y="97.905" fill="currentColor" text-anchor="middle" font-size="13">4.20%</text><text x="510" y="210" fill="currentColor" font-size="13" text-anchor="middle">Seed 903</text></svg>
 
-Chúng ta không cần xây dựng một mô hình hoàn toàn mới mỗi khi muốn khảo sát packet loss hay băng thông. Thay vào đó, mô hình sử dụng một tập tham số cấu hình.
+| Seed | Packet gửi | Sequence loss | On-time |
+|---|---:|---:|---:|
+| 1 | 1823 | 4,33% | 73,61% |
+| 17 | 1828 | 6,09% | 54,65% |
+| 903 | 1823 | 4,20% | 61,34% |
 
-| Tham số         | Giá trị cơ sở | Ý nghĩa                                               |
-| --------------- | ------------- | ----------------------------------------------------- |
-| `fps`           | 15            | Số frame sinh mỗi giây                                |
-| `meanPackets`   | 6.080         | Số packet trung bình dùng để tạo kích thước ảnh cơ sở |
-| `payload`       | 1200 B        | Sức chứa dữ liệu ảnh của một packet mô phỏng          |
-| `rate`          | 100 Mb/s      | Tốc độ đường truyền                                   |
-| `loss`          | 0             | Xác suất mất được cấu hình                            |
-| `delay`         | 0 s           | Trễ truyền cơ sở                                      |
-| `jitter`        | 0 s           | Tham số biến thiên trễ                                |
-| `depth`         | 50 ms         | Playout depth                                         |
-| `policy`        | Latest        | Chính sách hàng đợi                                   |
-| `queueCapacity` | 8             | Số vị trí chờ khi dùng FIFO                           |
-| `samples`       | 12.5 ms       | Thời gian phục vụ inference                           |
-| `adaptive`      | False         | Chưa bật AIMD                                         |
-| `seed`          | 1             | Seed cho bộ sinh số giả ngẫu nhiên                    |
+**SIMULATED — `stage_A_results.csv`, A_seed1/17/903.** Cùng loss cấu hình 5%, delay cơ sở 20 ms, tham số jitter 20 ms, depth 50 ms, duration 20 s; khác seed. Sequence loss và on-time là hai metric khác nhau; không quy toàn bộ chênh lệch on-time cho loss vì delay cũng ngẫu nhiên. Phần C sẽ phân tích sâu metric và bằng chứng.
 
-**SOURCE — `sim/+course/defaults.m`.**
+Ngoài seed, phải ghi thời gian sinh ảnh (duration), warm-up và drain. Stage B loss-step dùng duration 50 s, warm-up 2 s, drain 2 s. Sau 50 s ngừng tạo ảnh, mô phỏng có thể xử lý việc còn lại đến 52 s. Warm-up là mốc lọc đối với các metric cần loại ảnh hưởng khởi tạo, không phải mọi bộ đếm được reset tại 2 s. Khi đọc kết quả, kiểm tra cửa sổ tính của từng metric; không tự chia hai số đếm khác phạm vi.
 
-Đây là cấu hình cơ sở, không phải mọi lần chạy đều sử dụng tất cả giá trị trên. Một số trường được thay đổi trong `run_cn_simevents_v2_study.m` để tạo các thí nghiệm riêng.
+**Tự kiểm tra:** Hai seed có kết quả khác nhau dù cùng loss cấu hình có chứng minh mô hình sai không? Không.
 
-!!! warning "Hai biến cùng tên `rate`"
-    `rate` trong cấu hình cơ sở là tốc độ đường truyền tính bằng bit/s. Trong chart AIMD, biến `rate` lại là hệ số kích thước không có đơn vị. Hai biến cùng tên nhưng thuộc hai ngữ cảnh khác nhau.
+## A6. Đọc Dashboard, mở model và chuẩn bị Phần B
 
-### A7.2. Random seed — tại sao cần lưu seed?
+Observations xuất năm signal. Dashboard của mô phỏng không phải dashboard đo phần cứng Session 1.
 
-Giả sử mạng được cấu hình mất packet với xác suất 5%. Điều đó không có nghĩa cứ gửi đúng 100 packet thì chắc chắn mất đúng năm packet. Có lần mất ba packet, có lần mất bảy packet.
+| Signal | Cách hiểu |
+|---|---|
+| Target payload (Mb/s) | Bitrate mục tiêu tính từ scale, FPS, kích thước trung bình cấu hình; không phải bitrate trên dây |
+| Channel loss (fraction) | Tỷ lệ packet bị channel loại tính tích lũy |
+| RFC jitter (ms) | Estimate jitter hiện tại |
+| Playout occupancy (frames) | Số frame đã ghép đủ đúng hạn đang chờ release |
+| AI-result AoI (ms) | Thời gian từ capture mới nhất đã có kết quả đến thời điểm hiện tại |
 
-Random seed (giá trị khởi tạo bộ sinh số giả ngẫu nhiên) cho phép tái tạo một chuỗi số giả ngẫu nhiên theo cùng điều kiện. Điều này giúp việc kiểm tra và lặp lại mô phỏng dễ dàng hơn.
+**SOURCE — `cnse2_runtime.m`, `poll`.** Loss tích lũy = số packet channel drop / max(1, số packet đã xét tại channel). Khi loss cấu hình trở về 0, đường tích lũy không lập tức về 0. Khi chưa có kết quả AI, AoI là `NaN`, không phải 0 ms.
 
-Trong mô hình thật, mỗi cơ chế ngẫu nhiên sử dụng một bộ sinh riêng.
+Khi mở MATLAB model đã có (không cần dựng lại):
 
-| Cơ chế           | Seed sử dụng     |
-| ---------------- | ---------------- |
-| Kích thước frame | Seed cơ sở + 100 |
-| Mất gói chiều đi | Seed cơ sở + 200 |
-| Delay chiều đi   | Seed cơ sở + 300 |
-| Mất RR chiều về  | Seed cơ sở + 600 |
-| Delay chiều về   | Seed cơ sở + 700 |
+| Bước | Làm gì | Thành công | Chứng minh gì | Lỗi hay gặp |
+|---|---|---|---|---|
+| Mở `CN_simevents_v2.slx` | Nhìn top-level | Có ba vùng A1 | Mở được cấu trúc model | Thiếu toolbox/data dictionary |
+| Mở RTP Packetizer | Xem ba khối A3 | Tìm được Count, Copies, Stamp | Hiểu cơ chế chia entity | Mở nhầm subsystem |
+| Xem Event actions | Đọc công thức | Tìm được phép ceil | Biết metadata được tính ở đâu | Nhầm action với service time |
 
-**SOURCE — `cnse2_runtime.m`, nhánh `init`.**
+Chỉ là hướng dẫn quan sát khi có MATLAB/toolbox phù hợp; chưa chạy lại MATLAB trong lần sửa bài này. Không chạy script build trên bản gốc chỉ để xem cấu trúc, vì nó tạo/lưu model và dictionary.
 
-Việc tách các bộ sinh giúp những cơ chế khác nhau không phải cùng tiêu thụ một chuỗi số ngẫu nhiên duy nhất.
+**Tự kiểm tra:** Dashboard báo NaN AoI khi chưa có AI result. Có phải latency bằng 0 không? Không, chưa có thông tin để tính tuổi.
 
-Tuy nhiên, sử dụng cùng seed không có nghĩa hai cấu hình khác nhau sẽ mất chính xác những packet thuộc cùng các frame. Nếu AIMD thay đổi số packet, thứ tự tiêu thụ các mẫu ngẫu nhiên cũng có thể thay đổi.
+**Kết luận:** Hiểu đối tượng → lịch sự kiện → block → feedback → metric. Phần B sẽ mở từng subsystem, từ Frames đến AIMD; Phần C sẽ đối chiếu các kết quả lưu sẵn. CN-T8 phần cứng mới vẫn UNKNOWN cho đến khi có output thực.
 
-#### Ví dụ từ kết quả mô phỏng đã lưu
+??? note "Tra cứu file MATLAB và kết quả lưu sẵn"
 
-Ba lần chạy Stage A có cùng các tham số: packet loss cấu hình 5%, base delay 20 ms, tham số biến thiên trễ 20 ms, playout depth 50 ms, thời gian tạo ảnh 20 s. Chúng sử dụng ba seed khác nhau.
+    | File                                                 | Nhiệm vụ                                               |
+    | ---------------------------------------------------- | ------------------------------------------------------ |
+    | `sim/generated/CN_simevents_v2.slx`                  | Mô hình Simulink/SimEvents                             |
+    | `sim/generated/CN_simevents_v2.sldd`                 | Data Dictionary chứa cấu trúc entity                   |
+    | `sim/study_simevents_v2/build_cn_simevents_v2.m`     | Script xây dựng mô hình                                |
+    | `sim/study_simevents_v2/cnse2_runtime.m`             | Tạo kích thước, sinh ngẫu nhiên, thống kê và ghi trace |
+    | `sim/study_simevents_v2/CNSE2Monitor.m`              | Lấy mẫu các thông tin quan sát                         |
+    | `sim/study_simevents_v2/cnse2_run.m`                 | Chạy mô hình với một cấu hình                          |
+    | `sim/study_simevents_v2/run_cn_simevents_v2_study.m` | Chạy các nhóm thí nghiệm                               |
+    | `sim/study_simevents_v2/stage_A_results.csv`         | Kết quả nhóm thí nghiệm A                              |
+    | `sim/study_simevents_v2/stage_B_results.csv`         | Kết quả nhóm thí nghiệm B                              |
+    | `sim/study_simevents_v2/stage_C_results.csv`         | Kết quả nhóm thí nghiệm C                              |
+    | `sim/study_simevents_v2/figures/`                    | Hình xuất từ mô hình                                   |
 
-<svg viewBox="0 0 640 220" role="img" aria-label="Sequence loss theo seed" style="width:100%;max-width:640px;height:auto;color:inherit">
-<g fill="currentColor" font-size="12">
-<text x="10" y="18" font-weight="700">Sequence loss quan sát (cấu hình 5%)</text>
-<text x="52" y="194" text-anchor="end">0%</text><text x="52" y="149" text-anchor="end">2%</text><text x="52" y="104" text-anchor="end">4%</text><text x="52" y="59" text-anchor="end">6%</text>
-<text x="160" y="212" text-anchor="middle">Seed 1</text><text x="330" y="212" text-anchor="middle">Seed 17</text><text x="500" y="212" text-anchor="middle">Seed 903</text>
-<text x="160" y="85" text-anchor="middle">4.33%</text><text x="330" y="45" text-anchor="middle">6.09%</text><text x="500" y="88" text-anchor="middle">4.20%</text>
-</g>
-<g stroke="currentColor" opacity=".25"><line x1="60" y1="190" x2="620" y2="190"/><line x1="60" y1="145" x2="620" y2="145"/><line x1="60" y1="100" x2="620" y2="100"/><line x1="60" y1="55" x2="620" y2="55"/></g>
-<line x1="60" y1="77.5" x2="620" y2="77.5" stroke="#dc2626" stroke-dasharray="6 4"/>
-<text x="616" y="72" fill="#dc2626" font-size="11" text-anchor="end">5% cấu hình</text>
-<g fill="#4389d8"><rect x="120" y="92.6" width="80" height="97.4"/><rect x="290" y="53" width="80" height="137"/><rect x="460" y="95.5" width="80" height="94.5"/></g>
-</svg>
+??? question "Tại sao cần SimEvents khi đã có sản phẩm Python thật?"
 
-| Seed | Số packet gửi | Sequence loss | On-time frame |
-| ---- | ------------- | ------------- | ------------- |
-| 1    | 1823          | 4.33%         | 73.61%        |
-| 17   | 1828          | 6.09%         | 54.65%        |
-| 903  | 1823          | 4.20%         | 61.34%        |
+    Dạ, sản phẩm thật giúp xác nhận khả năng triển khai. SimEvents giúp kiểm soát các tham số loss, delay, băng thông, hàng đợi và thời gian inference. Nhóm có thể khảo sát từng cơ chế mà không cần thực sự truyền hoặc xử lý toàn bộ pixel của ảnh.
 
-**SIMULATED — `sim/study_simevents_v2/stage_A_results.csv`.**
+??? question "Entity và signal khác nhau thế nào?"
 
-Mặc dù xác suất mất gói được cấu hình là 5% trong cả ba trường hợp, tỷ lệ mất thực tế quan sát trong mô phỏng khác nhau.
+    Dạ, entity là đối tượng riêng biệt như frame, packet hoặc RR, có các thuộc tính và đi qua các khối. Signal là giá trị số học, chẳng hạn hệ số AIMD, có thể điều chỉnh cách entity mới được tạo.
 
-Tỷ lệ ảnh đúng hạn cũng khác nhau, do ảnh hưởng của cả chuỗi mất gói và thời điểm đến.
+??? question "Mô phỏng thành công có chứng minh phần cứng hoạt động tốt không?"
 
-Vì vậy, chúng ta không nên kết luận tính năng của hệ thống chỉ dựa vào một lần chạy ngẫu nhiên.
+    Dạ chưa. Mô phỏng chỉ xác nhận hành vi trong những giả thiết và điều kiện đã cấu hình. Các kết luận về hiệu năng phần cứng, chất lượng ảnh và độ chính xác AI cần bằng chứng thực nghiệm phù hợp.
 
-### A7.3. Capture duration, warm-up và drain
-
-Khi chạy mô phỏng, cần biết khoảng thời gian nào được sử dụng để thu thập và đánh giá dữ liệu. Ba tham số quan trọng là:
-
-- **Duration:** thời gian sinh ảnh.
-- **Warm-up:** khoảng thời gian đầu được bỏ qua khi tính những chỉ số cần tránh ảnh hưởng khởi tạo.
-- **Drain:** khoảng thời gian sau khi dừng sinh ảnh để các công việc còn lại tiếp tục hoàn thành.
-
-Ví dụ, thí nghiệm Stage B so sánh Fixed và AIMD sử dụng:
-
-\[ T_{\mathrm{capture}}=50\text{ s} \qquad T_{\mathrm{warmup}}=2\text{ s} \qquad T_{\mathrm{drain}}=2\text{ s} \]
-
-```mermaid
-flowchart LR
-  W["Warm-up 0–2 s: bỏ qua khi tính chỉ số"] --> E["Cửa sổ đánh giá 2–50 s"] --> D["Drain 50–52 s: hoàn thành công việc còn lại"]
-```
-
-*SOURCE/CALCULATED — Cửa sổ thời gian của thí nghiệm Stage B loss-step.*
-
-Số frame danh định được sinh trong 50 giây:
-
-\[ N_f=50\times15=750 \]
-
-**CALCULATED.**
-
-Nhưng số kết quả AI có thể nhỏ hơn 750 vì mất gói, ảnh đến muộn hoặc bị loại trong hàng đợi.
-
-Cần lưu ý rằng số đếm toàn bộ lần chạy và các chỉ tiêu tính trong cửa sổ đánh giá sau warm-up không nhất thiết có cùng phạm vi thời gian. Chúng ta sẽ kiểm tra điều này khi đọc các bảng kết quả ở Phần C.
-
-## A8. Dashboard trong SimEvents
-
-Ở Session 1, chúng ta đã học dashboard của chương trình truyền thông thật. Mô hình MATLAB cũng có một Dashboard, nhưng nó hiển thị các chỉ số của mô phỏng.
-
-Trong mô hình thật, Observations xuất năm signal sang Scope signals và Dashboard.
-
-```mermaid
-flowchart LR
-  O["Observations"] --> s1["Target payload (Mb/s)"]
-  O --> s2["Channel loss (fraction)"]
-  O --> s3["RFC jitter (ms)"]
-  O --> s4["Playout occupancy (frames)"]
-  O --> s5["AI-result AoI (ms)"]
-  s1 --> D["Scope signals và Dashboard"]
-  s2 --> D
-  s3 --> D
-  s4 --> D
-  s5 --> D
-```
-
-*Sơ đồ minh họa năm kênh quan sát, không phải các đường dữ liệu thực nghiệm.*
-
-### A8.1. Đọc ý nghĩa từng đường
-
-| Signal                     | Đại lượng biểu diễn                                           |
-| -------------------------- | ------------------------------------------------------------- |
-| Target payload (Mb/s)      | Bitrate dữ liệu ảnh mục tiêu, tính từ scale và cấu hình nguồn |
-| Channel loss (fraction)    | Tỷ lệ packet bị Channel loại, tính tích lũy                   |
-| RFC jitter (ms)            | Estimate jitter hiện tại                                      |
-| Playout occupancy (frames) | Số frame đã ghép đủ đúng hạn đang chờ release                 |
-| AI-result AoI (ms)         | Tuổi của thông tin mới nhất đã được xử lý                     |
-
-**SOURCE — `cnse2_runtime.m`, nhánh `poll`.**
-
-Có ba chi tiết quan trọng.
-
-**Thứ nhất**, Target payload là bitrate mục tiêu tính từ mô hình kích thước ảnh. Nó không phải tốc độ bit thực tế đo trên dây mạng.
-
-**Thứ hai**, Channel loss trên Dashboard được tính tích lũy:
-
-\[ p_{\mathrm{cumulative}}(t)=\frac{N_{\mathrm{dropped}}(t)}{\max(1,N_{\mathrm{channel}}(t))} \]
-
-Nó khác xác suất mất được cấu hình tại một thời điểm. Ví dụ, sau khi mạng trở lại điều kiện không mất gói, tỷ lệ mất tích lũy không lập tức trở về 0.
-
-**Thứ ba**, AoI chưa xác định nếu chưa có kết quả AI nào hoàn thành. Khi đó, chương trình có thể xuất `NaN` — Not a Number.
-
-Không được đọc `NaN` thành 0 ms hoặc kết luận hệ thống có độ trễ rất tốt.
-
-## A9. Tìm các thành phần trong MATLAB
-
-Phần này giúp bạn biết mở file nào khi muốn tự khám phá mô hình.
-
-| File                                                 | Nhiệm vụ                                               |
-| ---------------------------------------------------- | ------------------------------------------------------ |
-| `sim/generated/CN_simevents_v2.slx`                  | Mô hình Simulink/SimEvents                             |
-| `sim/generated/CN_simevents_v2.sldd`                 | Data Dictionary chứa cấu trúc entity                   |
-| `sim/study_simevents_v2/build_cn_simevents_v2.m`     | Script xây dựng mô hình                                |
-| `sim/study_simevents_v2/cnse2_runtime.m`             | Tạo kích thước, sinh ngẫu nhiên, thống kê và ghi trace |
-| `sim/study_simevents_v2/CNSE2Monitor.m`              | Lấy mẫu các thông tin quan sát                         |
-| `sim/study_simevents_v2/cnse2_run.m`                 | Chạy mô hình với một cấu hình                          |
-| `sim/study_simevents_v2/run_cn_simevents_v2_study.m` | Chạy các nhóm thí nghiệm                               |
-| `sim/study_simevents_v2/stage_A_results.csv`         | Kết quả nhóm thí nghiệm A                              |
-| `sim/study_simevents_v2/stage_B_results.csv`         | Kết quả nhóm thí nghiệm B                              |
-| `sim/study_simevents_v2/stage_C_results.csv`         | Kết quả nhóm thí nghiệm C                              |
-| `sim/study_simevents_v2/figures/`                    | Hình xuất từ mô hình                                   |
-
-Repository: [edge-ai-video-runtime](https://github.com/KaiserRichard/edge-ai-video-runtime).
-
-### A9.1. Subsystem là gì?
-
-Subsystem (hệ thống con) là một khối lớn chứa các khối nhỏ hơn bên trong.
-
-Ví dụ, ở mô hình tổng thể, RTP Packetizer chỉ hiện ra như một hình chữ nhật. Khi mở subsystem đó, bạn sẽ thấy các cơ chế chi tiết.
-
-![RTP Packetizer](../assets/fig/simevents/CN_simevents_v2__RTP_Packetizer.png)
-
-Hãy thử tìm ba khối: `Count fragments`, `Make N copies` và `Stamp RTP header`.
-
-Bây giờ bạn có thể nhận ra chúng làm gì, mặc dù chưa đọc code. Count fragments xác định số bản sao cần tạo. Replicator tạo các bản sao. Stamp RTP header gán thông tin riêng cho mỗi packet.
-
-Những công thức và thuộc tính chi tiết sẽ được học tại B5.
-
-### A9.2. Event action là gì?
-
-SimEvents cung cấp các khối cơ bản, nhưng mỗi dự án có thể cần thực hiện những phép tính riêng.
-
-Event action (hành động tại sự kiện) là đoạn mã được thực hiện khi một sự kiện tương ứng xảy ra.
-
-Ví dụ, khi một entity đi vào khối `Count fragments`, mô hình thực hiện dòng mã:
-
-```matlab
-entity.count = ceil(entity.size / payload);
-```
-
-**SOURCE — `build_cn_simevents_v2.m`, EntryAction của `Count fragments`.**
-
-Không cần hiểu toàn bộ cú pháp MATLAB để đọc dòng này. Nó có ba bước:
-
-1. Lấy kích thước ảnh từ `entity.size`.
-2. Chia cho kích thước dữ liệu tối đa `payload`.
-3. Làm tròn lên và lưu vào `entity.count`.
-
-Ví dụ:
-
-\[ \operatorname{ceil}(6960/1200)=\operatorname{ceil}(5.8)=6 \]
-
-Như vậy, chính các phép tính nhỏ được gắn vào khối native tạo nên cơ chế riêng của dự án.
-
-### A9.3. Có cần tự xây dựng lại mô hình không?
-
-Không cần.
-
-Mục tiêu của khóa học là hiểu mô hình, giải thích cơ chế và đọc bằng chứng.
-
-Khi có MATLAB cùng các toolbox cần thiết, hãy mở mô hình đã được cung cấp, quan sát từng subsystem và xem các tham số.
-
-Không nên tự chạy lại script xây dựng mô hình trên bản gốc chỉ để xem cấu trúc, vì script có thao tác tạo và lưu lại model cùng data dictionary. Hãy sử dụng một bản sao nếu muốn thử thay đổi cấu hình.
-
-## A10. Tổng kết Phần A
-
-Sau phần này, bạn cần hiểu được ba lớp kiến thức:
-
-| Lớp | Nội dung |
-| --- | -------- |
-| **Đối tượng** | Frame, packet và RR được biểu diễn bằng entity. |
-| **Cơ chế** | Các khối Generator, Queue, Server, Replicator, Switch, Terminator và Transport Delay xử lý những entity đó. |
-| **Quan sát và điều khiển** | Các signal số học cung cấp thông tin để AIMD điều chỉnh nguồn ảnh và Dashboard hiển thị kết quả. |
-
-Đó là toàn bộ nền tảng để bước vào mô hình chi tiết.
-
-## A11. Kiểm tra hiểu bài
+<details markdown="1">
+<summary>Kiểm tra tổng hợp — 6 câu (tùy chọn)</summary>
 
 <div class="quiz" markdown>
 <p class="quiz-q">Tại sao mô hình không cần lưu toàn bộ pixel ảnh JPEG?</p>
@@ -1068,7 +357,7 @@ Queue chứa ba frame chờ. Server đang giữ một frame. Tổng cộng có b
 
 - [ ] AIMD điều chỉnh rate 1000 lần từ mỗi RR
 - [ ] Packet bắt buộc đến đúng mốc 1 ms
-- [x] AIMD chỉ cập nhật theo luật khi có RR mới hợp lệ
+- [x] Khi bật adaptive, AIMD chỉ cập nhật theo luật khi có RR mới hợp lệ
 - [ ] Camera bắt buộc chạy 1000 FPS
 
 <div class="quiz-why" markdown>
@@ -1089,16 +378,9 @@ Xác suất mất 5% không bắt buộc đúng 5% packet phải bị mất tron
 </div>
 </div>
 
-## A12. Câu thầy có thể hỏi
+</details>
+## Nguồn đối chiếu
 
-??? question "Tại sao cần SimEvents khi đã có sản phẩm Python thật?"
-
-    Dạ, sản phẩm thật giúp xác nhận khả năng triển khai. SimEvents giúp kiểm soát các tham số loss, delay, băng thông, hàng đợi và thời gian inference. Nhóm có thể khảo sát từng cơ chế mà không cần thực sự truyền hoặc xử lý toàn bộ pixel của ảnh.
-
-??? question "Entity và signal khác nhau thế nào?"
-
-    Dạ, entity là đối tượng riêng biệt như frame, packet hoặc RR, có các thuộc tính và đi qua các khối. Signal là giá trị số học, chẳng hạn hệ số AIMD, có thể điều chỉnh cách entity mới được tạo.
-
-??? question "Mô phỏng thành công có chứng minh phần cứng hoạt động tốt không?"
-
-    Dạ chưa. Mô phỏng chỉ xác nhận hành vi trong những giả thiết và điều kiện đã cấu hình. Các kết luận về hiệu năng phần cứng, chất lượng ảnh và độ chính xác AI cần bằng chứng thực nghiệm phù hợp.
+- SOURCE: `sim/+course/defaults.m`, `sim/study_simevents_v2/build_cn_simevents_v2.m`, `cnse2_runtime.m`, `CNSE2Monitor.m`, `run_cn_simevents_v2_study.m`.
+- SIMULATED: `sim/study_simevents_v2/stage_A_results.csv`; `SIMEVENTS_V2_REPORT.md`.
+- EXTERNAL SOURCE: MathWorks — [Event Calendar](https://www.mathworks.com/help/simevents/ug/event-calendar.html), [Events and Event Actions](https://www.mathworks.com/help/simevents/ug/events-and-event-actions.html), [Queue and Service](https://www.mathworks.com/help/simevents/queuing-and-service.html).
