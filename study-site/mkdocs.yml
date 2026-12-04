@@ -76,7 +76,7 @@ nav:
           - "C. Thí nghiệm Linux, C1–C6": sessions/03-C-linux-evidence.md
       - "Session 4 — FreeRTOS supervisor":
           - "A. Lý thuyết RTOS và UART": sessions/04-A-rtos-theory.md
-          - "B. Firmware và Stateflow": sessions/04-B-stm32-implementation.md
+          - "B. Firmware và Stateflow, B1–B6": sessions/04-B-stm32-implementation.md
           - "C. Fault injection": sessions/04-C-supervisor-evidence.md
       - "Trình bày OS": defence/os.md
       - "Demo OS": demo/os.md
