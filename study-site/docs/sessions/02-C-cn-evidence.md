@@ -6,131 +6,91 @@ part: C
 ---
 # Session 2 — C. Kết quả và bằng chứng kỹ thuật
 
-Sau phần này, bạn giải thích được tác dụng của từng cải tiến, đọc bảng và plot, phân biệt số đo thật với kết quả mô phỏng. Nguồn: `OSCN_ChatGPT_pack.zip/hw_tables.md` (MEASURED), `CN_SimEvents_Study.zip/sim/study_simevents_v2/stage_B_results.csv`, `stage_C_results.csv`, [`SIMEVENTS_V2_REPORT.md`](https://github.com/KaiserRichard/edge-ai-video-runtime/blob/main/sim/study_simevents_v2/SIMEVENTS_V2_REPORT.md) (SIMULATED). Các run không được chạy lại trong bài này.
+**25–30 phút phần chính.** Sau 2B, ta đã biết đường đi của frame. Bây giờ hãy dùng số liệu để trả lời: mất gì, chậm ở đâu, cải tiến cơ chế nào và có bằng chứng gì?
 
-## C1. Stage B — AIMD khi loss thay đổi
+| Nhãn | Ý nghĩa |
+|---|---|
+| MEASURED | Đo trên hệ Pi–laptop, có netem ở các test tương ứng; bảng tổng hợp 5 run/cấu hình |
+| SIMULATED | Kết quả SimEvents v2 đã lưu; Stage B seed 1, Stage C seed 11 |
+| CALCULATED | Tính từ công thức hoặc số liệu; không phải lần chạy mới |
 
-SOURCE: [`run_cn_simevents_v2_study.m`](https://github.com/KaiserRichard/edge-ai-video-runtime/blob/main/sim/study_simevents_v2/run_cn_simevents_v2_study.m) đặt 50 s capture, warmup 2 s, seed 1, lossSteps `[0 0;15 .15;35 0]`, so sánh adaptive false/true. Baseline link 100 Mb/s, 15 FPS, depth 50 ms, inference service 12.5 ms.
+Nguồn: `cn/rtp/report/hw_tables.md`, `stage_B_results.csv`, `stage_C_results.csv`, [`SIMEVENTS_V2_REPORT.md`](https://github.com/KaiserRichard/edge-ai-video-runtime/blob/main/sim/study_simevents_v2/SIMEVENTS_V2_REPORT.md). Không chạy lại hardware/MATLAB trong bài này.
 
-| Thời gian (s) | Loss cấu hình |
-|---|---:|
-| 0–15 | 0% |
-| 15–35 | 15% |
-| 35–50 | 0% |
+## C1. Mất packet khác mất frame — T3 (4 phút)
 
-### C1.1. Trace rate thực từ v2
+![Đồ thị gốc T3 bên trái, T5 bên phải](../assets/fig/plots/05_netem_frame_loss.png)
 
-SIMULATED, saved `B_adaptive1.mat`, `rateLog` (giây, scale). Loss step là điều kiện bên ngoài, không phải do AIMD điều khiển.
+Đọc **panel trái**: một frame cần đủ các RTP fragment; thiếu một mảnh có thể mất cả frame. Trục phần trăm packet và frame có mẫu số khác nhau.
 
-| Trước impairment | Giảm trong impairment | Phục hồi |
-|---|---|---|
-| 0: 1.00 | 16.009: 1.00 | 38.013: 0.20 |
-| 3.011: 1.05 | 17.008: 0.80 | 41.012: 0.25 |
-| 6.013: 1.10 | 18.010: 0.64 | 44.011: 0.30 |
-| 9.011: 1.15 | 19.015: 0.512 | 47.015: 0.35 |
-| 12.012: 1.20 | 20.009: 0.4096 | 50: 0.35 (giá trị tại cuối capture) |
-| 15.015: 1.25 | 21.013: 0.32768 | |
-| | 22.010: 0.262144 | |
-| | 23.011: 0.2097152 | |
-| | 24.009: 0.16777216 | |
-| | 25.014: 0.15 | |
+| Profile | Sequence loss HW | Frame loss HW | Frame loss sim |
+|---|---:|---:|---:|
+| loss1 | 1.0% | 4.9% | 4.78% |
+| loss5 | 5.2% | 24.0% | 21.91% |
+| loss10 | 10% | 41.5% | 40.93% |
+| GE burst | 5.3% | 8.8% | 10.34% |
 
-Trước loss step, rate tăng từ 1 lên 1.25. RR mới tới sau step nên giảm lần đầu ở 16.009 s. Chạm floor 0.15 ở 25.014 s. Sau phục hồi ở 35 s, cần các RR sạch nên tăng ở 38.013 s và mới đạt 0.35 ở cuối capture. Trace còn tăng lên 0.40 ở 50.011 s trong drain, ngoài capture window; `rate_final` của CSV chỉ tính đến 50 s nên vẫn là 0.35. Controller giảm nhanh nhưng phục hồi chậm.
+CALCULATED: với mất độc lập, mỗi frame gồm đúng $N$ gói, xác suất mất frame là $1-(1-p)^N$. Dùng mean $N=5.106$ và loss đo $p=0.052$ của loss5 chỉ là xấp xỉ: $1-0.948^{5.106}\approx23.9\%$, gần 24.0% đo được. Với N biến thiên cần lấy kỳ vọng theo phân bố N. GE loss tương quan, không áp trực tiếp công thức độc lập.
 
-### C1.3. So sánh định lượng
+<!-- Shared widget: framesuccess -->
+<div class="widget" data-widget="framesuccess" data-title="Thay p và so sánh số mảnh cần nhận"></div>
 
-**SIMULATED — Stage B loss-step:**
+Thử p=15%, so sánh N=6 và N=2: xác suất đủ mảnh lần lượt 37.7% và 72.25%. Giảm số mảnh là một cơ chế giúp AIMD ở C2.
 
-| Metric | Fixed | AIMD |
+## C2. AIMD: giảm tải, không sửa kênh — Stage B (6 phút)
+
+![Trace size scale trích từ B_adaptive1.mat, nền cam là loss 15%](../assets/fig/revisions/cn2c_aimd_trace.svg)
+
+**SIMULATED:** 15 FPS, link 100 Mb/s, depth 50 ms, service AI 12.5 ms; 50 s capture, warmup 2 s. Đọc từ trên xuống: loss cấu hình 0→15→0% tại 15 và 35 s; scale tăng khi RR sạch, giảm nhân 0.8 khi RR báo mất cao. Giảm lần đầu 16.009 s, tới floor 0.15 ở 25.014 s. Sau khi hết impairment, tăng lại ở 38.013 s; scale cuối capture 0.35 (0.40 ở 50.011 s thuộc drain).
+
+| Loss-step | Fixed | AIMD |
 |---|---:|---:|
-| Packet đã gửi (toàn run) | 4557 | 2730 |
-| Frame loss | 26.84% | 12.93% |
-| On-time frame ratio | 73.16% | 87.07% |
+| Packet gửi (toàn run) | 4557 | 2730 |
+| On-time frame | 73.16% | 87.07% |
 | AI results (toàn run) | 557 | 657 |
-| Mean AoI | 147.70 ms | 111.87 ms |
-| Capture-to-result P95 | 62.70 ms | 62.70 ms |
-| Final scale | 1.00 | 0.35 |
+| Mean AoI (ms) | 147.70 | 111.87 |
+| Capture→result P95 (ms) | 62.70 | 62.70 |
 
-Các ratio và latency dùng cửa sổ quan sát; số đếm ghi trên toàn run. CALCULATED: on-time tăng 13.91 điểm phần trăm, mean AoI giảm khoảng 24.3%. P95 latency các result thành công không đổi. Điều đó không mâu thuẫn với AoI giảm: nhiều result mới đến hơn.
+On-time tăng **13.91 điểm phần trăm**, AoI giảm **24.3%** (CALCULATED). P95 của result thành công không đổi, nhưng result mới đến thường xuyên hơn. Ratio/latency theo cửa sổ quan sát, khác số đếm toàn run. Không kết luận AIMD thay đổi p cấu hình hay giữ nguyên accuracy.
 
-### C1.4. Vì sao nhỏ frame lại giúp dù p không đổi?
+<!-- Shared widget: aimd -->
+<div class="widget" data-widget="aimd" data-title="Thử phản hồi RR sạch và RR báo loss"></div>
 
-Trong đoạn 15–35 s, p cấu hình vẫn là 0.15. Với N mảnh độc lập, \(P_s=(1-p)^N\). CALCULATED: 6 packet → \(0.85^6=37.7\%\); 2 packet → \(0.85^2=72.25\%\). Giảm kích thước làm giảm số mảnh phải sống sót. Không phải AIMD sửa kênh hoặc giảm xác suất mất của từng packet. Các xác suất ví dụ là trong đoạn loss 15%, không phải on-time trung bình toàn run 87.07%.
+Thử loss cao hai lần liên tiếp, rồi ba RR sạch: giảm nhanh, tăng chậm. Widget là minh họa luật cập nhật, không phải trace Stage B.
 
-<div class="widget" data-widget="framesuccess" data-title="Frame sống sót theo p và N"></div>
-
-Không có kết quả đánh giá chất lượng ảnh hoặc accuracy khi scale giảm. Đây là hạn chế chính của Stage B.
-
-## C2. Stage B — bottleneck dung lượng thật trong mô hình
-
-SOURCE: capture 20 s, warmup 10 s, drain 15 s, loss 5%, link 0.55 Mb/s. Tải ảnh sinh trung bình (CALCULATED):
-
-\[
-R=15(6.08-0.2)1200\times8=0.84672\,\mathrm{Mb/s}.
-\]
-
-Chưa tính header đã lớn hơn capacity 0.55 Mb/s. Ở scale 0.5, tải ảnh còn khoảng 0.42336 Mb/s; phải tính thêm header khi kiểm tra tải link thực. FIFO serializer tăng backlog và frame trễ hạn.
+**Bottleneck 0.55 Mb/s:** Stage B capture 20 s, warmup 10 s, drain 15 s, loss 5%. Tải ảnh danh nghĩa $15(6.08-0.2)1200\times8=0.84672$ Mb/s, chưa tính header; lớn hơn capacity. Scale 0.5 còn khoảng 0.42336 Mb/s tải ảnh. Phải cộng header trước khi so capacity.
 
 | SIMULATED | Fixed | AIMD |
 |---|---:|---:|
 | On-time | 0% | 96.64% |
-| Mean RFC jitter | 22.93 ms | 2.54 ms |
-| AI result (toàn run) | 0 | 170 |
-| Mean AoI | NaN | 116.97 ms |
+| Mean jitter (ms) | 22.93 | 2.54 |
+| AI results (toàn run) | 0 | 170 |
+| Mean AoI (ms) | NaN | 116.97 |
 
-NaN vì không có kết quả để định nghĩa AoI. Khác C1: ở đây giảm offered load còn giúp giải phóng bottleneck serialization, ngoài lợi ích giảm số packet/frame. Không gọi đây là phép đo link vật lý 0.55 Mb/s.
+Không có result thì AoI ở run fixed không xác định, không phải 0 ms. Giảm tải giúp serializer bớt backlog. Đây là bottleneck trong mô hình, không phải phép đo link vật lý.
 
-## C3. CN-T3 — khuếch đại mất gói thành mất frame
+## C3. Chọn playout depth — T4 (4 phút)
 
-![CN-T3: packet loss và frame loss](../assets/fig/plots/05_netem_frame_loss.png)
+![T4: tỷ lệ trễ hạn và latency theo depth](../assets/fig/plots/03_playout_tradeoff.png)
 
-Panel trái so sánh loss packet/frame của T3 theo cấu hình netem; panel phải là frame loss của T5 theo payload. Đọc panel trái ở mục này. Hai mẫu số khác nhau. Một phần trăm packet không đồng nghĩa một phần trăm frame. MEASURED, mỗi cấu hình 5 run:
+Netem `delay 20ms 20ms distribution normal`, không loss. Tăng depth cho các mảnh nhiều thời gian hơn để đến đủ; đổi lại kết quả cũ hơn.
 
-| Cấu hình | Sequence loss | Packet/frame | Frame loss | On-time | Jitter ms | AI results/s |
-|---|---:|---:|---:|---:|---:|---:|
-| loss0 | 0% | 5.607 | 0% | 99.9% | 0.15 | 15.00 |
-| loss1 | 1.0% | 5.096 | 4.9% | 95.1% | 0.18 | 14.29 |
-| loss5 | 5.2% | 5.106 | 24.0% | 76.0% | 0.22 | 11.42 |
-| loss10 | 10% | 5.107 | 41.5% | 58.5% | 0.23 | 8.78 |
-| GE burst | 5.3% | 5.121 | 8.8% | 89.5% | 0.20 | 13.45 |
+| Depth (ms) | Late HW | Late sim | P50 HW (ms) | P50 sim (ms) |
+|---:|---:|---:|---:|---:|
+| 20 | 93.5% | 91.10% | 37.91 | 38.82 |
+| 50 | 14.3% | 16.24% | 75.32 | 68.82 |
+| 100 | 0% | 0% | 117.68 | 118.82 |
+| 200 | 0% | 0% | 216.61 | 218.82 |
 
-CALCULATED (xấp xỉ dùng mean N): \(1-(1-0.052)^{5.106}\approx23.9\%\), gần 24.0% đo được. Nếu dùng p cấu hình 5%, xấp xỉ 23.0% như bảng gốc. Trung bình đúng cho N biến thiên cần kỳ vọng theo phân bố N, không chỉ thế mean. GE có tương quan; công thức mất độc lập không áp dụng trực tiếp. Loss và on-time GE là các metric báo cáo, không ép thành phần bù chính xác khi mẫu số/quy tắc đo khác.
+100 ms đã hết late quan sát được; 200 ms không cải thiện thêm continuity trong profile này. Jitter receiver vẫn khoảng 15–17 ms; buffer không xóa jitter trên mạng. Với profile d20j5, cả bốn depth đều đạt 100% on-time đo được.
 
-| Frame loss | MEASURED | SIMULATED Stage C |
-|---|---:|---:|
-| loss1 | 4.9% | 4.78% |
-| loss5 | 24.0% | 21.91% |
-| loss10 | 41.5% | 40.93% |
-| GE burst | 8.8% | 10.34% |
+<!-- Shared widget: deadline -->
+<div class="widget" data-widget="deadline" data-title="Tăng depth dịch deadline theo lịch media"></div>
 
-Mô phỏng tái tạo xu hướng, không chứng minh mọi con số trùng nhau. T3 đặc tả vấn đề, không tự nó là cải tiến.
+Giữ FPS=15, đổi B từ 20→100 ms: deadline mỗi frame dịch thêm 80 ms. Widget tính deadline, không dự đoán tỷ lệ late của T4. Chọn B nhỏ nhất thỏa yêu cầu continuity và latency trên profile cần dùng.
 
-## C4. CN-T4 — trade-off playout depth
+## C4. Packet size, MTU và quality — T5 (4 phút)
 
-![T4: continuity đổi lấy latency](../assets/fig/plots/03_playout_tradeoff.png)
-
-Đọc depth ở trục X, tỉ lệ late và capture-to-result latency trên các panel/trục tương ứng. Hai đại lượng khác đơn vị. SOURCE: netem `delay 20ms 20ms distribution normal`, không loss. MEASURED và SIMULATED Stage C:
-
-| Depth | Late HW | Late sim | P50 HW (ms) | P50 sim (ms) | P95 HW (ms) |
-|---:|---:|---:|---:|---:|---:|
-| 20 ms | 93.5% | 91.10% | 37.91 | 38.82 | 42.65 |
-| 50 ms | 14.3% | 16.24% | 75.32 | 68.82 | 80.15 |
-| 100 ms | 0% | 0% | 117.68 | 118.82 | 122.14 |
-| 200 ms | 0% | 0% | 216.61 | 218.82 | 221.17 |
-
-Từ 20 tới 100 ms, loại hết late quan sát được nhưng thêm khoảng 80 ms median latency. Tăng tiếp 200 ms không đem thêm continuity trong profile này. Jitter đo ở receiver vẫn khoảng 15–17 ms; buffer không xóa jitter mạng. Profile ít biến thiên `d20j5` có 100% on-time ở cả bốn depth; P50 52.47/82.76/131.60/232.11 ms. Do đó chọn depth theo profile và latency budget, không phải luôn lấy lớn nhất. Với ứng dụng cần phản hồi nhanh, dữ liệu liên tục nhưng quá cũ vẫn bất lợi.
-
-## C5. CN-T5 — packet size và MTU
-
-IP MTU là kích thước IP datagram tối đa truyền qua link không cần fragmentation. MTU Ethernet thông thường 1500 B. Trong quy ước đơn giản hóa mô hình, payload ảnh 1200 B + 48 B =1248 B; 3000 B +48 B=3048 B. Trong Python hiện tại, 1200 B là giới hạn RTP payload gồm header riêng, xem 01-B B1. Dù quy ước khác, 3000 B vẫn vượt MTU.
-
-SOURCE: [`cnse2_runtime.m`](https://github.com/KaiserRichard/edge-ai-video-runtime/blob/main/sim/study_simevents_v2/cnse2_runtime.m), `lossDraw` thực hiện draw cho từng IP fragment ước lượng:
-
-```matlab
-drop=false;for k=1:ceil((e.size+28)/1480),drop=s.L(p)||drop;end
-```
-
-CALCULATED: payload 3000 B → 3 IP fragment; giả sử mất độc lập 2% mỗi fragment, mất cả datagram \(1-0.98^3=5.88\%\). Đây là quy tắc mô hình, không phải capture đầy đủ header IPv4 mọi trường hợp.
+Quay lại **panel phải** hình T3/T5 ở C1. Packet nhỏ làm tăng số mảnh/frame; quá lớn có thể gây IP fragmentation. Đừng đồng nhất payload ảnh của SimEvents với RTP payload gồm header riêng trong Python.
 
 | Payload setting | Packet/frame HW | Loss packet HW | Frame loss HW | Frame loss sim |
 |---:|---:|---:|---:|---:|
@@ -139,56 +99,45 @@ CALCULATED: payload 3000 B → 3 IP fragment; giả sử mất độc lập 2% m
 | 1400 B | 5.002 | 2.0% | 9.7% | 9.68% |
 | 3000 B | 2.318 | 4.8% | 10.7% | 11.12% |
 
-Bảng HW 5 run/cấu hình, simulation Stage C seed 11. Payload nhỏ: nhiều packet/frame. Payload quá lớn: tăng rủi ro IP fragmentation. 1200 B là lựa chọn thận trọng, không phải tối ưu toàn cục. Không lấy công thức 2% mất RTP cho datagram đã phân mảnh.
+SOURCE: `cnse2_runtime.m` dùng `ceil((e.size+28)/1480)` lần draw loss cho datagram. Với payload 3000 B, mô hình ước lượng 3 IP fragment; mất độc lập 2%/fragment → mất datagram $1-0.98^3=5.88\%$. Đây là xấp xỉ của mô hình, không phải quy tắc đầy đủ cho mọi header. 1200 B là lựa chọn thận trọng, chưa chứng minh tối ưu toàn cục.
 
-### C5.1. JPEG quality và bitrate
+??? info "JPEG quality và bitrate (đọc thêm)"
 
-![T5: quality và bitrate](../assets/fig/plots/06_quality_bitrate.png)
+    ![T5: JPEG quality và bitrate đo được](../assets/fig/plots/06_quality_bitrate.png)
 
-Đọc bitrate theo từng cấu hình quality, không xem trục quality là phần trăm pixel giữ lại. MEASURED:
+    Quality 30/60/90 cho 5650.4/5777.2/10537.4 B/frame, bitrate 0.679/0.694/1.266 Mb/s (MEASURED). Quan hệ không tuyến tính; scale SimEvents điều khiển byte trực tiếp, Python điều chỉnh quality/resolution. Chưa có số accuracy tương ứng.
 
-| Quality | JPEG bytes/frame | Bitrate (Mb/s) |
-|---:|---:|---:|
-| 30 | 5650.4 | 0.679 |
-| 60 | 5777.2 | 0.694 |
-| 90 | 10537.4 | 1.266 |
+## C5. Latest-value: freshness thay vì throughput — T7 (5 phút)
 
-Không tuyến tính. AIMD scale của SimEvents điều khiển byte trực tiếp; ứng dụng Python điều chỉnh quality/resolution, không thể đồng nhất hai giá trị. Không có số accuracy ứng với các mức quality ở đây.
+![T7: so sánh FIFO và latest-value trên phần cứng](../assets/fig/plots/07_fifo_latest.png)
 
-## C6. CN-T7 — cải tiến chính đã đo trên phần cứng
-
-![T7: FIFO và latest-value](../assets/fig/plots/07_fifo_latest.png)
-
-Đọc các cột theo policy và đơn vị. Đặc biệt phân biệt mean AoI theo thời gian, queue wait percentile và throughput result/s.
-
-| MEASURED, 5 run/policy | FIFO | Latest |
+| MEASURED | FIFO | Latest |
 |---|---:|---:|
-| Mean AI-result AoI | 623 ms | 204 ms |
-| Queue wait P50 | 440.20 ms | 16.48 ms |
-| Queue wait P95 | 461.57 ms | 31.53 ms |
+| Mean AoI (ms) | 623 | 204 |
+| Queue wait P50 (ms) | 440.20 | 16.48 |
+| Capture→result P95 (ms) | 621.20 | 191.67 |
 | Results/s | 17.63 | 17.52 |
-| Frames skipped | 802 | 809 |
-| Capture→result P50 | 599.90 ms | 175.47 ms |
-| Capture→result P95 | 621.20 ms | 191.67 ms |
 
-CALCULATED: AoI giảm 67.3%. Throughput gần như giữ nguyên. Latest bỏ frame cũ đang chờ, không ngắt inference đang chạy và không làm neural network tính nhanh hơn.
+AoI giảm **67.3%** trong khi throughput gần như không đổi. Latest thay frame cũ đang chờ; không hủy inference đang chạy, không làm AI nhanh hơn. T7 dùng synthetic service time trên hardware, không phải ONNX benchmark.
 
-| Evidence | FIFO mean AoI | Latest mean AoI | Reduction (CALCULATED) |
+| Evidence | FIFO AoI | Latest AoI | Giảm tương đối |
 |---|---:|---:|---:|
-| MEASURED | 623 ms | 204 ms | 67.3% |
+| MEASURED T7 | 623 ms | 204 ms | 67.3% |
 | SIMULATED Stage C | 566.867 ms | 200.201 ms | 64.7% |
 
-Hai phía cùng xu hướng. Hardware tính tuổi tới khi kết quả trở về Pi (cùng clock); SimEvents tính khi inference hoàn thành. Workload AI trong T7 là synthetic service time trên hardware, không phải ONNX benchmark. Đây là cải tiến CN vật lý chính nên nhấn mạnh.
+Hardware tính tới khi result về Pi; SimEvents tính khi inference hoàn thành. Cùng xu hướng không đồng nghĩa cùng endpoint hoặc từng giá trị bằng nhau.
 
-## C7. T2, T6, T9 — kết quả hỗ trợ
+<!-- Shared widget: aoi -->
+<div class="widget" data-widget="aoi" data-title="AoI khi latency hoặc chu kỳ kết quả thay đổi"></div>
 
-| MEASURED | Kết quả đại diện |
-|---|---|
-| T2 Ethernet | 100% on-time, jitter 0.14 ms, P50/P95 66.62/72.20 ms |
-| T6 Wi-Fi D50 | 96.6% on-time, jitter 0.29 ms, P50/P95 102.24/144.72 ms; RSSI mean/min −72.3/−74.2 dBm |
-| T9 noloss_D50 | Đo thành phần theo clock riêng |
+Giữ chu kỳ 100 ms, đổi latency 150→50 ms: AoI lý tưởng 200→100 ms. Đây là công thức kết quả đều đặn, không phải replay T7.
 
-T9 dùng hai clock domain. Trên Pi đo capture, first send và result receipt; laptop đo các khoảng nội bộ. MEASURED, `noloss_D50`:
+## C6. Đọc latency đúng clock — T9 (3 phút)
+
+<!-- Shared widget: clocks -->
+<div class="widget" data-widget="clocks" data-title="CN-T9: chọn clock, cấu hình và percentile"></div>
+
+MEASURED, `noloss_D50` (trung bình per-run percentile):
 
 | Thành phần | P50/P95 (ms) | Clock |
 |---|---:|---|
@@ -199,46 +148,94 @@ T9 dùng hai clock domain. Trên Pi đo capture, first send và result receipt; 
 | AI queue wait | 0.12 / 0.13 | Laptop |
 | Inference | 12.51 / 12.93 | Laptop |
 
-Kiểm tra tổng thành phần theo từng cặp frame Pi có max error 0.000 ms theo độ chính xác bảng. Không lấy median/P95 của các thành phần khác clock trừ nhau để khẳng định one-way latency. Không cần đồng bộ clock để tính một khoảng thời gian trên cùng clock.
+Bấm P95 và mũi tên mạng: không đo riêng one-way khi hai clock chưa đồng bộ. Kiểm tra tổng Pi theo từng frame, sai số tối đa 0.000 ms theo độ chính xác bảng; không cộng/trừ percentile để suy ra delay một chiều. Các đoạn nhỏ trong widget không theo tỷ lệ tuyệt đối.
 
-## C. Trắc nghiệm cuối phần
+??? info "Bằng chứng bổ sung và giới hạn validation"
 
-<div class="quiz" markdown>
-<p class="quiz-q">AIMD loss-step vì sao cải thiện frame survival?</p>
+    T2 Ethernet: 100% on-time, P50/P95 66.62/72.20 ms; T6 Wi-Fi D50: 96.6%, 102.24/144.72 ms (MEASURED; không phải so sánh kiểm soát riêng loại link).
 
-- [ ] Vì thay p cấu hình từ 15% xuống 0
-- [x] Vì giảm số mảnh phải nhận đủ
-- [ ] Vì luôn tăng FPS
-- [ ] Vì sửa CRC trong RTP
+    Báo cáo v2: 24 trace oracle/run; A 120/120, B 240/240, C 672/672. 31/31 regression tests. Đây là kiểm tra mô hình với tham chiếu, không phải xác nhận mọi hardware metric. Các case B_queue và C_T7 có khác biệt v1/v2 khi event trùng thời điểm; tie check ±1 ns cho 32/32 metric rows trùng. T8 hardware ABR chưa có kết quả trong bộ nguồn này.
 
-<div class="quiz-why" markdown>
-Xác suất tất cả N packet sống tăng khi N giảm với cùng p.
-</div>
-</div>
+## Tự kiểm tra
 
 <div class="quiz" markdown>
-<p class="quiz-q">Với T4, tại sao không chọn 200 ms luôn?</p>
+<p class="quiz-q">T3 loss5: 5.2% packet loss nhưng 24% frame loss. Vì sao?</p>
 
-- [ ] Buffer không có tác dụng
-- [ ] 200 ms luôn mất nhiều packet hơn
-- [x] 100 ms đã hết late trong profile thử, tăng nữa làm tăng latency
-- [ ] 200 ms làm jitter mạng bằng 0
+- [ ] Hai tỷ lệ phải bằng nhau, bảng sai
+- [x] Một frame cần nhiều fragment sống sót
+- [ ] Mọi gói đều có 24% xác suất mất
 
 <div class="quiz-why" markdown>
-Đây là trade-off continuity và latency, không phải tối ưu mọi môi trường.
+Hai mẫu số khác nhau; nhiều mảnh tạo nhiều cơ hội mất frame.
 </div>
 </div>
 
 <div class="quiz" markdown>
-<p class="quiz-q">T7 cho thấy cơ chế nào?</p>
+<p class="quiz-q">Stage B: AIMD tăng on-time dù loss cấu hình vẫn 15% trong impairment. Vì sao?</p>
 
-- [ ] AI nhanh hơn gấp ba
-- [x] Latest cải thiện freshness mà throughput gần như không đổi
-- [ ] Latest bảo đảm không mất frame
-- [ ] CPU chạy ONNX nhanh hơn
+- [x] Giảm số mảnh và offered load
+- [ ] Sửa netem từ 15% thành 0%
+- [ ] Tăng tốc inference
 
 <div class="quiz-why" markdown>
-AoI 623→204 ms, results/s 17.63→17.52. Workload synthetic.
+AIMD giảm size scale; không điều khiển xác suất mất cấu hình.
 </div>
 </div>
 
+<div class="quiz" markdown>
+<p class="quiz-q">T4: tại sao không mặc định depth 200 ms?</p>
+
+- [ ] Buffer luôn làm mất packet
+- [ ] 200 ms xóa jitter trên mạng
+- [x] 100 ms đã hết late quan sát được; 200 ms thêm latency
+
+<div class="quiz-why" markdown>
+Kết quả chỉ áp dụng profile thử; chọn theo latency budget và continuity.
+</div>
+</div>
+
+<div class="quiz" markdown>
+<p class="quiz-q">Vì sao 3000 B chưa chắc tốt hơn 1200 B?</p>
+
+- [ ] 3000 B luôn có nhiều RTP packet/frame hơn
+- [x] IP fragmentation làm tăng rủi ro mất datagram
+- [ ] 1200 B bảo đảm không loss
+
+<div class="quiz-why" markdown>
+Mất một IP fragment có thể mất cả datagram; cần phân biệt IP với RTP fragment.
+</div>
+</div>
+
+<div class="quiz" markdown>
+<p class="quiz-q">T7 cho thấy latest-value cải thiện điều gì?</p>
+
+- [x] Freshness, với throughput gần như không đổi
+- [ ] Neural network nhanh hơn gấp ba
+- [ ] Không còn bỏ frame nào
+
+<div class="quiz-why" markdown>
+AoI 623→204 ms, results/s 17.63→17.52. Service time synthetic.
+</div>
+</div>
+
+<div class="quiz" markdown>
+<p class="quiz-q">Có thể lấy timestamp nhận ở laptop trừ timestamp gửi ở Pi để đo one-way delay không?</p>
+
+- [ ] Có, miễn cùng đơn vị ms
+- [ ] Có, nếu lấy P95
+- [x] Không, nếu hai clock chưa được đồng bộ phù hợp
+
+<div class="quiz-why" markdown>
+Khoảng cùng clock hợp lệ; phép trừ chéo chứa clock offset và drift.
+</div>
+</div>
+
+??? question "Ba câu bảo vệ (tự trả lời trước khi mở)"
+
+    **1. Cải tiến nào đã có bằng chứng vật lý?** T7 latest-value giảm AoI 67.3% trong profile thử. Stage B AIMD là SIMULATED, chưa có T8 hardware ABR ở bộ nguồn này.
+
+    **2. Tại sao P95 không đổi mà AoI giảm?** P95 chỉ xét độ trễ result thành công trong cửa sổ; AoI còn phụ thuộc khoảng chờ giữa các result. Không dùng P95 làm đại diện duy nhất cho freshness.
+
+    **3. SimEvents có thay hardware được không?** Không. Nó tái tạo xu hướng T3/T4/T5/T7 và cho phép kiểm tra cơ chế; khác clock endpoint, workload và seed. Cần test phần cứng đúng profile trước khi khẳng định tính tổng quát.
+
+Tiếp theo: Session 2D — tổng hợp và bảo vệ kết quả.
