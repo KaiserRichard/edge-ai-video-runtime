@@ -379,6 +379,58 @@ Xác suất mất 5% không bắt buộc đúng 5% packet phải bị mất tron
 </div>
 
 </details>
+
+??? note "Phụ lục tra cứu — Native blocks và mã nguồn SimEvents v2"
+
+    **7 loại native block được sử dụng trong mô hình**
+
+    | Block | Vai trò trong model v2 |
+    | --- | --- |
+    | Entity Generator | Sinh frame theo FPS và bản tin RTCP RR mỗi giây. |
+    | Entity Queue | Lưu entity đang chờ, triển khai FIFO hoặc latest-value. |
+    | Entity Server | Mô phỏng thời gian xử lý, serialization, playout và inference. |
+    | Entity Replicator | Tạo N bản sao của frame để hình thành các RTP packet. |
+    | Entity Output Switch | Phân luồng entity theo thuộc tính `route`. |
+    | Entity Terminator | Kết thúc vòng đời entity tại điểm drop, merge hoặc hoàn thành xử lý. |
+    | Entity Transport Delay | Mô phỏng phần trễ truyền dẫn được bảo đảm trong Channel. |
+
+    Đây là 7 **loại block**, không phải 7 block instance. Model còn sử dụng các khối Simulink Function, Stateflow, MATLAB System và các khối Simulink hỗ trợ.
+
+    **Model và bốn file nguồn chính**
+
+    | Đường dẫn trong repo | Vai trò |
+    | --- | --- |
+    | `sim/generated/CN_simevents_v2.slx` | Model SimEvents v2. |
+    | `sim/study_simevents_v2/build_cn_simevents_v2.m` | Xây dựng model, entity bus, subsystem và event action. |
+    | `sim/study_simevents_v2/cnse2_runtime.m` | Quản lý random stream, RTCP counters, event trace và các helper runtime. |
+    | `sim/study_simevents_v2/CNSE2Monitor.m` | Cung cấp dữ liệu quan sát cho AIMD và dashboard. |
+    | `sim/study_simevents_v2/run_cn_simevents_v2_study.m` | Chạy các nhóm thí nghiệm A/B/C và đối chiếu kết quả với v1. |
+
+    **18 thuộc tính của CNSE2Entity**
+
+    | Nhóm | Thuộc tính | Ý nghĩa |
+    | --- | --- | --- |
+    | RTP | `seq` | Sequence number. |
+    | RTP | `rtpTimestamp` | Timestamp theo clock 90 kHz. |
+    | RTP | `size` | Kích thước dữ liệu (byte). |
+    | RTP | `SSRC` | Định danh nguồn RTP. |
+    | Frame | `frame` | ID của frame. |
+    | Frame | `fragment` | Chỉ số mảnh trong frame. |
+    | Frame | `count` | Tổng số mảnh của frame. |
+    | Frame | `marker` | Cờ đánh dấu mảnh cuối. |
+    | Timing | `capture` | Thời điểm capture (s). |
+    | Routing | `route` | Chỉ số cổng đầu ra của switch. |
+    | RTCP | `rr` | Vector Receiver Report gồm 7 phần tử. |
+    | Timing | `reverseDelay` | Độ trễ đường RTCP phản hồi (s). |
+    | Timing | `forwardDelay` | Độ trễ đường RTP truyền đi (s). |
+    | Timing | `sentAt` | Thời điểm vào khâu truyền dẫn sau serialization (s). |
+    | Timing | `arrival` | Thời điểm packet đến receiver (s). |
+    | Timing | `deadline` | Hạn playout (s). |
+    | Receiver | `jitterMs` | Interarrival jitter (ms). |
+    | Receiver | `complete` | Cờ đánh dấu mảnh vừa hoàn tất frame. |
+
+    SOURCE: Định nghĩa bus `CNSE2Entity` trong `build_cn_simevents_v2.m`. Tất cả thuộc tính có kiểu `double`; riêng `rr` có kích thước 1 × 7, các thuộc tính còn lại là scalar. Bus được lưu trong `sim/generated/CN_simevents_v2.sldd`.
+
 ## Nguồn đối chiếu
 
 - SOURCE: `sim/+course/defaults.m`, `sim/study_simevents_v2/build_cn_simevents_v2.m`, `cnse2_runtime.m`, `CNSE2Monitor.m`, `run_cn_simevents_v2_study.m`.

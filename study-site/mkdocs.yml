@@ -73,7 +73,7 @@ nav:
       - "Session 3 — Linux":
           - "A. Lý thuyết": sessions/03-A-linux-theory.md
           - "B. Pipeline thực tế": sessions/03-B-linux-pipeline.md
-          - "C. Thí nghiệm và độ tin cậy": sessions/03-C-linux-evidence.md
+          - "C. Thí nghiệm Linux, C1–C6": sessions/03-C-linux-evidence.md
       - "Session 4 — FreeRTOS supervisor":
           - "A. Lý thuyết RTOS và UART": sessions/04-A-rtos-theory.md
           - "B. Firmware và Stateflow": sessions/04-B-stm32-implementation.md
