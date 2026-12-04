@@ -16,7 +16,7 @@ Phần bạn trình bày là receiver, jitter, playout, ghép ảnh và tạo RT
 
 ## Bước 2 — Phần của bạn
 
-[1B B2–B4](../sessions/01-B-cn-mechanisms.md) → [2B B8, B10](../sessions/02-B-simevents-model.md) → [2C C4](../sessions/02-C-cn-evidence.md). Đọc `CN_simevents_v2__Receiver.png`, `__Receiver__RFC_3550_jitter.png`, `__Receiver__Playout_deadline.png`, `__Receiver__Fragment_counter.png`, `02_jitter_time.png`, `03_playout_tradeoff.png`, `04_rtcp_loss.png`. Bạn tạo RR; Hiếu tiêu thụ RR.
+[1B B2–B4](../sessions/01-B-cn-mechanisms.md) → [2B B4, B6](../sessions/02-B-simevents-model.md) → [2C C3](../sessions/02-C-cn-evidence.md). Đọc `CN_simevents_v2__Receiver.png`, `__Receiver__RFC_3550_jitter.png`, `__Receiver__Playout_deadline.png`, `__Receiver__Fragment_counter.png`, `02_jitter_time.png`, `03_playout_tradeoff.png`, `04_rtcp_loss.png`. Bạn tạo RR; Hiếu tiêu thụ RR.
 
 ## Bước 3 — Luyện trình bày
 

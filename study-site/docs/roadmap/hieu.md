@@ -19,7 +19,7 @@ Phần bạn trình bày là Linux pipeline của OS và vòng điều khiển A
 ## Bước 2 — Phần của bạn
 
 - **OS:** [3A A2–A6](../sessions/03-A-linux-theory.md), [3B B1–B8](../sessions/03-B-linux-pipeline.md), [3C C2–C9](../sessions/03-C-linux-evidence.md). Đọc `08_contention_summary.png`, `08_service_histogram.png`, `09_input_policy_aoi.png`, `os_t3_p0_p1.png` và `os_t4_fifo_latest.png`. Nắm E1–E4, bridge/input queue và quy tắc loại run.
-- **CN:** [2B B3, B10–B11](../sessions/02-B-simevents-model.md), [2C C1–C2, C5.1](../sessions/02-C-cn-evidence.md). Đọc `CN_simevents_v2__AIMD.png`, `Stage_B_Dashboard.png`, `04_rtcp_loss.png`, `06_quality_bitrate.png`. Mạnh tạo RR; bạn nhận và điều khiển.
+- **CN:** [2B B2, B6](../sessions/02-B-simevents-model.md), [2C C2, C4](../sessions/02-C-cn-evidence.md). Đọc `CN_simevents_v2__AIMD.png`, `Stage_B_Dashboard.png`, `04_rtcp_loss.png`, `06_quality_bitrate.png`. Mạnh tạo RR; bạn nhận và điều khiển.
 
 ## Bước 3 — Luyện trình bày
 

@@ -19,7 +19,7 @@ Phần bạn trình bày là STM32 FreeRTOS supervisor của OS và hàng đợi
 ## Bước 2 — Phần của bạn
 
 - **OS:** [4A A1–A6](../sessions/04-A-rtos-theory.md), [4B B1–B10](../sessions/04-B-stm32-implementation.md), [4C C1–C7](../sessions/04-C-supervisor-evidence.md). Đọc `stateflow_chart.png`, `stale_result_failsafe_rearm_timeline.png`, `10_f5_measured.png`. Hiếu tạo HB/INF; bạn giải thích accept và quyết định state.
-- **CN:** [2B B4, B9](../sessions/02-B-simevents-model.md), [2C C6, C8](../sessions/02-C-cn-evidence.md). Đọc `CN_simevents_v2__Inference.png`, `07_fifo_latest.png`.
+- **CN:** [2B B2, B5](../sessions/02-B-simevents-model.md), [2C C5, C6](../sessions/02-C-cn-evidence.md). Đọc `CN_simevents_v2__Inference.png`, `07_fifo_latest.png`.
 
 ## Bước 3 — Luyện trình bày
 

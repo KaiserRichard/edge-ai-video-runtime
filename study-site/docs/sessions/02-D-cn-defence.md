@@ -114,4 +114,4 @@ Implementation và bằng chứng thử nghiệm là hai phạm vi khác nhau.
 
     **Chờ để liên tục, hay bỏ để mới.** Playout buffer của CN cố tình chờ thêm một khoảng để ảnh phát đều, chấp nhận trễ hơn. Latest-value (ở cả hai môn) bỏ dữ liệu cũ để giữ thông tin mới, chấp nhận mất một số ảnh. Không chính sách nào tốt tuyệt đối; chọn theo yêu cầu của ứng dụng.
 
-    **Thứ tự sự kiện cùng thời điểm.** Trong SimEvents, thứ tự hai sự kiện trùng thời điểm do event calendar quyết định (C8). Trong firmware OS, supervisor cố tình kiểm tra hạn trước rồi mới nhận frame mới, để frame đến muộn không che một lần vi phạm timeout.
+    **Thứ tự sự kiện cùng thời điểm.** Trong SimEvents, thứ tự hai sự kiện trùng thời điểm do event calendar quyết định (Session 2A, A2). Trong firmware OS, supervisor cố tình kiểm tra hạn trước rồi mới nhận frame mới, để frame đến muộn không che một lần vi phạm timeout.

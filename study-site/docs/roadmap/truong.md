@@ -16,7 +16,7 @@ Phần bạn trình bày là nguồn ảnh, RTP sender, serialization, channel v
 
 ## Bước 2 — Phần của bạn
 
-[1A A1–A3](../sessions/01-A-cn-product.md) → [1B B1–B2](../sessions/01-B-cn-mechanisms.md) → [2B B3–B7](../sessions/02-B-simevents-model.md) → [2C C3, C5](../sessions/02-C-cn-evidence.md). Đọc `CN_simevents_v2__Frames.png`, `CN_simevents_v2__RTP_Packetizer.png`, `__Serialization.png`, `__Channel.png`, `01_rtp_metadata.png`, `05_netem_frame_loss.png`, `06_quality_bitrate.png`.
+[1A A1–A3](../sessions/01-A-cn-product.md) → [1B B1–B2](../sessions/01-B-cn-mechanisms.md) → [2B B2–B3](../sessions/02-B-simevents-model.md) → [2C C1, C4](../sessions/02-C-cn-evidence.md). Đọc `CN_simevents_v2__Frames.png`, `CN_simevents_v2__RTP_Packetizer.png`, `__Serialization.png`, `__Channel.png`, `01_rtp_metadata.png`, `05_netem_frame_loss.png`, `06_quality_bitrate.png`.
 
 ## Bước 3 — Luyện trình bày
 
