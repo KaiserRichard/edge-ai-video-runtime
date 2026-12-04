@@ -64,7 +64,7 @@ nav:
           - "C. Thực hành và đọc log": sessions/01-C-cn-demo.md
       - "Session 2 — Mô phỏng và bằng chứng":
           - "A. Nền tảng SimEvents": sessions/02-A-simevents-theory.md
-          - "B. Mô hình v2, B1–B11": sessions/02-B-simevents-model.md
+          - "B. Mô hình v2, B1–B6": sessions/02-B-simevents-model.md
           - "C. Kết quả, C1–C8": sessions/02-C-cn-evidence.md
           - "D. Tổng hợp và bảo vệ": sessions/02-D-cn-defence.md
       - "Trình bày CN": defence/cn.md
