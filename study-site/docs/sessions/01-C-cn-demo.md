@@ -421,9 +421,11 @@ Tự kiểm tra: Muốn đo capture-to-result không đồng bộ hai máy thì 
 
 ```mermaid
 flowchart LR
-  C["Camera / Pi"] --> S["shm:hea_cam / RTP sender"] --> N["Netem theo step"] --> R["Laptop receiver"]
-  R -- "Feedback" --> A["Controller"] --> S
+  C["Camera / Pi"] --> S["Pi: shm:hea_cam / RTP sender + AIMD"] --> N["Netem theo step"] --> R["Laptop receiver"]
+  R -- "RTCP RR" --> S
 ```
+
+AIMD nằm trong sender trên Pi. Laptop chạy receiver và test runner; runner không phải thuật toán AIMD nhận RR.
 
 | Việc cần làm | Thành công | Chứng minh | Lỗi dễ gặp |
 |---|---|---|---|
@@ -432,11 +434,23 @@ flowchart LR
 | Chạy AIMD và Fixed riêng theo runner hiện tại | Có thư mục log và `steps.csv` cho hai chế độ | Có dữ liệu để phân tích, chưa chắc PASS | Receiver chưa sẵn sàng, thiếu log hoặc cleanup qdisc |
 | Phân tích từ `cn/rtp` | Chạy được lệnh dưới đây; đọc verdict và lưu hình | Kiểm tra các tiêu chí T8 trên dữ liệu thực | Sai root results, thiếu một chế độ hoặc file |
 
+Lệnh theo `cn/rtp/README.md` (chạy trong thư mục `cn/rtp`, trên laptop). Dry-run trước; kiểm tra interface, SSH, tên shared memory, sudo không mật khẩu và mạng bench riêng:
+
 ```bash
-python analysis/t8.py <results>/T8 --plot t8.png
+python runner/run_scenario.py configs/CN-T8-hw-fixed.yaml --output-dir /tmp/cn_t8 --dry-run --repetitions 1
+python runner/run_scenario.py configs/CN-T8-hw.yaml --output-dir /tmp/cn_t8 --dry-run --repetitions 1
 ```
 
-Thay `<results>` bằng đường dẫn thật (không gõ dấu ngoặc). Không tự đoán lệnh runner hoặc chỉnh netem trên mạng chung; cần runbook của commit mới, lưu trạng thái qdisc và khôi phục sau test. `hw_tables.py` mới có mục CN-T8.
+Chỉ khi hardware sẵn sàng và chủ dự án đồng ý:
+
+```bash
+python runner/run_scenario.py configs/CN-T8-hw-fixed.yaml --output-dir /tmp/cn_t8
+python runner/run_scenario.py configs/CN-T8-hw.yaml --output-dir /tmp/cn_t8
+python analysis/t8.py /tmp/cn_t8/T8 --plot /tmp/cn_t8/t8.png
+python analysis/hw_tables.py /tmp/cn_t8 --output /tmp/cn_t8/hw_tables.md
+```
+
+Dry-run chỉ kiểm tra lệnh dự kiến, không chứng minh hiệu năng vật lý. `--output-dir` phải tồn tại cùng đường dẫn trên cả hai máy. Không chỉnh netem trên mạng chung; lưu trạng thái qdisc và khôi phục sau test. Mọi kết quả hardware mới vẫn UNKNOWN cho tới khi có log.
 
 **Cách tránh trộn clock:** áp offset `steps.csv` riêng trên sender first capture và receiver first arrival. Sai số anchor do startup và trễ truyền, ASSUMED nhỏ so với step 20 s; không phải đồng bộ tuyệt đối. Reaction time: từ onset ước lượng tới lần đổi quality đầu tiên trên clock sender. On-time và recovery tính ở receiver. Recovery: cửa sổ 1 s đầu tiên trong step 0% cuối đạt goodput ≥90% step đầu (ngưỡng ASSUMED, không từ TEST_SCENARIOS).
 
@@ -445,7 +459,7 @@ Thay `<results>` bằng đường dẫn thật (không gõ dấu ngoặc). Khôn
 Tự kiểm tra: ABR có on-time tốt hơn Fixed nhưng recovery 6 s, verdict là gì? **FAIL** theo tiêu chí đã nêu.
 
 !!! note "Điều kiện cần kiểm tra với nhóm trước hardware day"
-    Trang [Demo CN](../demo/cn.md) và các lệnh camera cũ có thể dùng tên `hea_camera` khác với `shm:hea_cam` ở T8 mới. Không trộn hai cấu hình. Nhóm cần xác nhận runner/lệnh camera của commit 6f0a7ce trước khi chạy. Hướng dẫn chi tiết runner không được suy đoán từ snapshot cũ.
+    `hea_cam` mặc định publish tên `hea_camera`; các runner OS khởi động nó với `--shm hea_cam`. Tên `shm:` của sender phải trùng tên publisher đã cấu hình. Không cần sửa các lệnh demo cũ chỉ vì chuỗi khác nhau; chỉ cần hai đầu khớp nhau trong cùng một lần chạy.
 
 **Kết luận:** demo cho biết hệ thống có hoạt động trong cấu hình thử hay không; experiment cho biết thay đổi điều kiện ảnh hưởng metric thế nào. Lưu commit, FPS/quality/payload, playout, AI/policy, cấu hình mạng, log và tiêu chí chấp nhận. Session 2 sẽ nối các cơ chế này với SimEvents v2 và bằng chứng thực nghiệm.
 
