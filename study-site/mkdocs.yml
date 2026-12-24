@@ -69,6 +69,7 @@ nav:
           - "D. Tổng hợp và bảo vệ": sessions/02-D-cn-defence.md
       - "Trình bày CN": defence/cn.md
       - "Demo CN": demo/cn.md
+      - "Hướng dẫn demo từng bước": demo/huong-dan-demo.md
   - "Hệ điều hành (OS)":
       - "Session 3 — Linux":
           - "A. Lý thuyết": sessions/03-A-linux-theory.md

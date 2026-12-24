@@ -5,6 +5,9 @@ hide:
 
 # Demo phần cứng — CN
 
+!!! success "Luyện demo cho buổi bảo vệ"
+    [Hướng dẫn demo từng bước](huong-dan-demo.md) · [Trang luyện tập mô phỏng](mo-phong/index.html). Demo bảo vệ chạy trên một laptop, không dùng phần cứng ở trang này.
+
 Sau trang này bạn giải thích được demo CN chứng minh gì, và cách chuyển sang replay nếu phần cứng lỗi.
 
 !!! tip "Nói đơn giản"

@@ -20,7 +20,7 @@ Phần bạn trình bày là receiver, jitter, playout, ghép ảnh và tạo RT
 
 ## Bước 3 — Luyện trình bày
 
-Trang luyện: [Trình bày CN](../defence/cn.md) · [Demo CN](../demo/cn.md)
+Trang luyện: [Trình bày CN](../defence/cn.md) · [Demo CN](../demo/cn.md) · [Hướng dẫn demo từng bước](../demo/huong-dan-demo.md) · [Luyện demo mô phỏng](../demo/mo-phong/index.html)
 
 - Receiver nhận các mảnh, sequence nhận diện packet, timestamp đặt lịch media; marker không bảo đảm đủ mảnh.
 - Jitter RFC 3550 là bộ lọc 1/16 (SOURCE); deadline dựa vào anchor + hiệu timestamp/90000 + depth.
