@@ -1,7 +1,6 @@
 /* Phát lại sáu lượt mô phỏng đã lưu ngay trong trình duyệt. Trang này không nối với MATLAB. */
 (() => {
   const CASES = ["baseline", "loss", "playout_short", "playout_long", "aimd_fixed", "aimd_on"];
-  const PARTNER = { playout_long: "playout_short", aimd_on: "aimd_fixed" };
   const realFetch = window.fetch.bind(window), cache = {};
   const blank = () => ({ session: "", scenario: "", params: {}, samples: [], last: {}, t_sim: null, started_at: null });
   let current = blank(), previous = null, paused = false, events = [], next = 0, clock = 0, mark = 0, wall = null, count = 0, turn = 0, failed = false;
@@ -28,12 +27,11 @@
   }
   async function choose(id) {
     const mine = ++turn;
-    let main, other;
-    try { main = await run(id); other = PARTNER[id] ? await run(PARTNER[id]) : null; } catch (e) { failed = true; return; }
+    let main;
+    try { main = await run(id); } catch (e) { failed = true; return; }
     if (mine !== turn) return;
     failed = false;
-    if (other) { previous = blank(); other.forEach(e => add(previous, e)); }
-    else if (current.samples.length) previous = current;
+    if (current.samples.length) previous = current;
     current = blank(); events = main; next = 0; clock = 0; mark = performance.now(); paused = false; advance();
   }
   const two = n => String(n).padStart(2, "0");

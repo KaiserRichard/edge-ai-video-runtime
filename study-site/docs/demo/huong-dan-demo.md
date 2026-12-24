@@ -23,14 +23,15 @@ Lúc bảo vệ vẫn là bảng đó, sáu nút đó, lời giải thích đó.
 | --- | --- | --- |
 | Bấm một nút | Phát lại lượt đã lưu, hiện ngay | MATLAB tự chạy, chờ vài giây |
 | Nhãn góc trên | PHÁT LẠI · MÔ PHỎNG | MÔ PHỎNG · MATLAB SimEvents |
-| Bên trái màn hình | Không có gì | Mô hình Simulink đang chạy |
-| Cách giải thích | Như nhau | Như nhau |
+| Cửa sổ MATLAB | Không có | Mô hình Simulink, năm đồ thị và nhật ký |
+| Bảng, đồ thị, cách giải thích | Như nhau | Như nhau |
 
 ## Chia phần
 
 |  | Mạnh | Trường |
 | --- | --- | --- |
-| Giải thích phần nào của bảng | Chiều đi: Tạo ảnh, Hàng đợi gửi, Chia gói RTP, Phát lên dây, Kênh truyền, Bên nhận | Chiều về và kết quả: Báo cáo RTCP, Điều khiển AIMD, Suy luận AI, các đồ thị |
+| Giải thích phần nào của bảng | Chiều đi: Tạo ảnh, Hàng đợi gửi, Chia gói RTP, Phát lên dây, Kênh truyền, Bên nhận | Chiều về: Báo cáo RTCP, Điều khiển AIMD, Suy luận AI |
+| Đồ thị và nhật ký bên dưới | Dòng thông số, trạng thái; đồ thị mất gói và mất ảnh; đồ thị ảnh muộn và jitter | Đồ thị hệ số cỡ ảnh; đồ thị độ trễ và AoI; dòng kết quả cuối; cửa sổ MATLAB |
 | Bấm ở slide 13 (khoảng 2 phút) | "Mất gói" | "AIMD bật" |
 | Khi thầy muốn xem thêm | "Cơ sở", "Bộ đệm ngắn", "Bộ đệm dài" | "AIMD tắt", kết quả cuối |
 
@@ -72,16 +73,13 @@ Hàng trên là chiều đi của video, từ trái sang phải. Hàng dưới l
 | Kênh truyền | Gói có thể mất (dấu × đỏ) hoặc đến chậm. Mỗi gói chậm một kiểu, đó là jitter. | Gói bị mất (%), độ trễ |
 | Bên nhận | Khối quan trọng nhất. Gom gói theo số thứ tự và chờ tới hạn phát (vạch đỏ). Đủ gói thì có ảnh, thiếu một gói thì bỏ cả ảnh, đến sau vạch là ảnh muộn. | Ảnh bị mất (%), ảnh muộn |
 
-**Trường giải thích chiều về và kết quả**
+**Trường giải thích chiều về**
 
 | Khối | Giải thích bằng lời của mình | Con số cần chỉ |
 | --- | --- | --- |
 | Báo cáo RTCP | Mỗi giây bên nhận gửi về một báo cáo: mất bao nhiêu gói, jitter bao nhiêu. Báo cáo cũng có thể mất trên đường. | Số báo cáo nhận / gửi |
 | Điều khiển AIMD | Mất trên 2 % thì nhân cỡ ảnh với 0,8. Ba báo cáo tốt liên tiếp thì chỉ cộng 0,05. Vì vậy giảm nhanh, tăng chậm. | Hệ số, ví dụ 0,36× |
 | Suy luận AI | Chỉ nhận ảnh đủ gói và đúng hạn. Thời gian xử lý cố định 12,5 ms thay cho mạng nơ-ron. | Độ trễ ảnh (ms) |
-| Đồ thị mất gói và mất ảnh | Đường đỏ là mất ảnh, đường xanh là mất gói. Đường đỏ cao hơn vì một ảnh cần nhiều gói. | Khoảng cách hai đường |
-| Đồ thị hệ số cỡ ảnh | Đường tím đi xuống từng bậc khi mạng xấu, đi lên từng chút khi mạng tốt lại. | Từ giây 8 đến sau giây 20 |
-| Hai đồ thị còn lại | Độ trễ và tuổi thông tin (kết quả AI mới nhất đã cũ bao lâu); số ảnh muộn và jitter. | Chỉ khi thầy hỏi |
 
 Ở slide 13 chỉ chạy Bước 3 và Bước 7, 8. Các bước khác để thầy hỏi thêm.
 
@@ -131,15 +129,15 @@ Hàng trên là chiều đi của video, từ trái sang phải. Hàng dưới l
 
 ![Bước 7. Bấm "AIMD bật": lúc mất gói](../assets/demo-cn/d2_down.png)
 
-**Nói:** Từ giây 8 mạng mất 15 % số gói. Mỗi giây bên nhận gửi một báo cáo RTCP về bên gửi, theo mũi tên nét đứt. Thấy mất trên 2 %, AIMD nhân cỡ ảnh với 0,8, lặp lại sau mỗi báo cáo. Ảnh nhỏ dần nên từ năm gói chỉ còn hai gói mỗi ảnh, và ảnh khó hỏng hơn.
+**Nói:** Từ giây 8 mạng mất 15 % số gói. Mỗi giây bên nhận gửi một báo cáo RTCP về bên gửi, theo mũi tên nét đứt. Thấy mất trên 2 %, AIMD nhân cỡ ảnh với 0,8, lặp lại sau mỗi báo cáo. Ảnh nhỏ dần nên số gói mỗi ảnh giảm từ sáu xuống có lúc chỉ còn một, và ảnh khó hỏng hơn.
 
 ### Bước 8. "AIMD bật": sau khi hết mất gói
 
-**Trường:** Dùng ở slide 13. Cuộn xuống để thấy hai đồ thị, chờ đến sau giây 20.
+**Trường:** Dùng ở slide 13. Cuộn xuống để thấy hai đồ thị, chờ đến sau giây 20. Nét đứt luôn là lượt chạy ngay trước: trong hình là "AIMD tắt", còn ở slide 13 là "Mất gói" của Mạnh. Lúc đó bấm nút "Nét đứt" để ẩn đi cho dễ nhìn.
 
 ![Bước 8. "AIMD bật": sau khi hết mất gói](../assets/demo-cn/d2_up.png)
 
-**Nói:** Sau giây 20 mạng tốt lại. Đường tím cho thấy hệ số xuống nhanh nhưng lên chậm, vì phải có ba báo cáo tốt liên tiếp mới tăng thêm 0,05. Nét đứt là lượt AIMD tắt. Cả lượt chỉ mất 10,5 % số ảnh, so với 16,0 % khi AIMD tắt. Đổi lại, ảnh nhỏ hơn. Mời bạn Vinh trình bày tiếp.
+**Nói:** Sau giây 20 mạng tốt lại. Đường tím cho thấy hệ số xuống nhanh nhưng lên chậm, vì phải có ba báo cáo tốt liên tiếp mới tăng thêm 0,05. Cả lượt chỉ mất 10,5 % số ảnh, so với 16,0 % khi AIMD tắt. Đổi lại, ảnh nhỏ hơn. Mời bạn Vinh trình bày tiếp.
 
 ### Bước 9. Đọc kết quả cuối
 
@@ -151,9 +149,78 @@ Hàng trên là chiều đi của video, từ trái sang phải. Hàng dưới l
 
 ### Bước 10. Giải thích từng khối khi thầy hỏi
 
-**Mạnh và Trường:** Dùng khi thầy hỏi "khối này làm gì". Mạnh trả lời về các khối ở chiều đi; Trường trả lời về Báo cáo RTCP, AIMD, Suy luận AI và đồ thị. Có thể bấm cả khi mô phỏng đang chạy.
+**Mạnh và Trường:** Dùng khi thầy hỏi "khối này làm gì". Mạnh trả lời về các khối ở chiều đi; Trường trả lời về Báo cáo RTCP, AIMD và Suy luận AI. Đồ thị thì theo phần chia ở dưới. Có thể bấm cả khi mô phỏng đang chạy.
 
 ![Bước 10. Giải thích từng khối khi thầy hỏi](../assets/demo-cn/d2_key.png)
+
+## Đọc đồ thị và nhật ký bên dưới
+
+Khối ở trên cho biết hệ thống hoạt động thế nào. Đồ thị và nhật ký ở dưới là bằng chứng: chúng cho thấy con số thay đổi ra sao theo thời gian. Mỗi đồ thị nên nói theo ba ý: trục ngang là thời gian mô phỏng (giây), từng màu là đại lượng gì, và chỗ nào cần chú ý.
+
+### Dòng thông số
+
+**Mạnh:** Đọc trước khi giải thích, để thầy biết đang chạy trường hợp nào.
+
+![Dòng thông số](../assets/demo-cn/d3_top.png)
+
+**Nói:** Đây là các thông số của lượt này: 15 ảnh mỗi giây, trễ 20 ms, bộ đệm 100 ms. Riêng mức mất gói thay đổi theo thời gian: 0 %, rồi 15 % từ giây 8, rồi lại 0 % từ giây 20.
+
+### Đồ thị khi mất gói
+
+**Mạnh:** Bấm "Mất gói", chạy được ít nhất 10 giây rồi cuộn xuống. Nói về đồ thị 1 và 4.
+
+![Đồ thị khi mất gói](../assets/demo-cn/d3_loss.png)
+
+**Nói:** Đồ thị 1: đường xám là mức đang cài 5 %, đường xanh là tỉ lệ gói mất đo được, đường đỏ là tỉ lệ ảnh mất. Lúc đầu các đường nhảy mạnh vì mới có ít gói, sau đó ổn định. Đường đỏ cao hơn đường xanh khoảng bốn lần vì thiếu một trong năm gói là mất ảnh. Đồ thị 4: ảnh muộn vẫn bằng 0, tức là ảnh hỏng do thiếu gói chứ không phải do đến chậm.
+
+### Đồ thị khi bộ đệm ngắn
+
+**Mạnh:** Bấm "Bộ đệm ngắn", cuộn xuống hai đồ thị dưới.
+
+![Đồ thị khi bộ đệm ngắn](../assets/demo-cn/d3_short.png)
+
+**Nói:** Đường đỏ đếm số ảnh muộn, tăng đều suốt lượt vì cứ khoảng mười ảnh lại có bảy ảnh đến sau hạn. Đường xanh lá là jitter, khoảng 16 ms, lớn so với bộ đệm 20 ms. Độ trễ chỉ 47 ms nhưng AI thường phải dùng kết quả cũ, nên AoI vọt cao.
+
+### Đồ thị khi AIMD bật
+
+**Trường:** Bấm "AIMD bật", chờ sau giây 20 rồi cuộn xuống. Trong hình, lượt trước là "AIMD tắt" nên nét đứt là AIMD tắt.
+
+![Đồ thị khi AIMD bật](../assets/demo-cn/d3_aimd.png)
+
+**Nói:** Đồ thị 2 là hệ số cỡ ảnh. Trước giây 8 mạng tốt nên hệ số tăng nhẹ lên 1,10. Khi mất gói, mỗi báo cáo làm hệ số nhân 0,8, xuống tới mức thấp nhất 0,15. Sau giây 20, cứ ba báo cáo tốt mới tăng 0,05, nên hết lượt mới tới 0,45. Đồ thị 3: độ trễ nằm ngang ở 131 ms, phần lớn là 100 ms chờ trong bộ đệm. AoI hình răng cưa vì nó tăng dần tới khi có kết quả mới; mất ảnh liên tiếp thì răng cưa nhọn cao.
+
+**Dễ nhầm:** Tỉ lệ mất gói và mất ảnh được tính từ đầu lượt. Vì vậy sau giây 20, mạng hết mất gói ngay (đường xám về 0) nhưng đường đỏ và xanh chỉ giảm từ từ. Đó là do cách tính trung bình, không phải mạng còn mất gói.
+
+### Dòng trạng thái và kết quả cuối
+
+**Trường:** Chờ hiện ĐÃ CHẠY XONG rồi đọc khung kết quả.
+
+![Dòng trạng thái và kết quả cuối](../assets/demo-cn/d3_fin.png)
+
+**Nói:** Cả lượt mất 4,6 % số gói và 10,5 % số ảnh, không có ảnh muộn, 89,5 % số ảnh đúng hạn. Độ trễ P95 là 131 ms, nghĩa là 95 % số ảnh có độ trễ không quá mức đó.
+
+- Kết quả cuối bỏ 2 giây đầu, nên có thể lệch một chút so với số đang hiện trong khối.
+- "Kiểm tra mô hình: 24/24 đạt" là 24 phép kiểm tra: tính lại jitter, hạn phát, mất gói, AIMD... bằng đoạn mã khác rồi so với kết quả của mô hình. Nó không có nghĩa là mô hình giống hệt mạng thật.
+- Dòng cuối trang ghi số bản tin trang đã nhận từ MATLAB. "Từ chối 0" nghĩa là không có bản tin sai định dạng.
+
+### Cửa sổ MATLAB (chỉ có lúc bảo vệ)
+
+**Trường:** Trang luyện tập không có phần này. Cửa sổ tên Dashboard của Simulink có năm đồ thị, vẽ cùng dữ liệu với trang web. Trường chỉ vào đây nếu thầy hỏi MATLAB có đang chạy thật không: hai bên thay đổi cùng lúc.
+
+![Cửa sổ MATLAB (chỉ có lúc bảo vệ)](../assets/demo-cn/d3_scope.png)
+
+Trong Command Window, mỗi lượt in ra vài dòng nhật ký:
+
+| Dòng nhật ký | Ý nghĩa |
+| --- | --- |
+| Case from the page: loss | MATLAB đã nhận nút vừa bấm trên trang |
+| SIMULATED  loss: ... | Tên và mô tả trường hợp đang chạy |
+| session ..., seed 1, 31 s of simulation time, pacing 1 | Tên lượt, hạt giống ngẫu nhiên, độ dài lượt; pacing 1 là chạy theo tốc độ thời gian thực |
+| stopped at ... s: another case was chosen | Lượt dừng sớm vì đã bấm nút khác, không phải lỗi |
+| trace: ... | Tệp lưu toàn bộ số liệu của lượt |
+| UDP datagrams: ... sent, 0 failed | Số bản tin MATLAB gửi sang trang web, không phải gói RTP của mô hình |
+| checks passed 24/24 | Đạt đủ 24 phép tính lại để kiểm tra mô hình |
+| sequence\_loss, frame\_loss, on\_time, late | Mất gói, mất ảnh, đúng hạn, muộn; ghi dạng số thập phân, 0,19 là 19 % |
 
 ### Kết quả của các lượt mô phỏng đã lưu
 
@@ -245,4 +312,7 @@ Mở thư mục DEMO\_TRUC\_TIEP. Các tệp được đánh số theo thứ t�
 | Ảnh và AI có thật không? | Không. Mô hình chỉ tính cỡ ảnh và thời gian xử lý cố định 12,5 ms. (Demo dự phòng dùng ảnh sọc màu do chương trình vẽ, AI giả lập 20 ms.) |
 | Đặt 5 % sao chỉ mất 4,3 %? | 5 % là xác suất của từng gói. Một lượt ngắn lệch đi một ít là bình thường. |
 | AIMD có làm giảm mất gói không? | Ở đây thì không, vì gói bị bỏ ngẫu nhiên chứ không do nghẽn. Ảnh nhỏ hơn cần ít gói hơn, nên ít ảnh hỏng hơn. |
+| Hết mất gói rồi sao đồ thị chưa về 0? | Vì tỉ lệ được tính từ đầu lượt. Số gói mất không tăng nữa, chỉ có tổng số gói tăng nên đường giảm dần. |
+| Vì sao AoI hình răng cưa? | AoI là tuổi của kết quả AI mới nhất. Nó tăng theo thời gian, có kết quả mới thì tụt xuống. Mất ảnh thì phải đợi lâu hơn nên nhọn cao hơn. |
+| Vì sao độ trễ nằm ngang dù có jitter? | Bộ đệm phát giữ ảnh tới đúng hạn rồi mới đưa đi, nên che được dao động trễ. Đó là mục đích của bộ đệm. |
 | Gói chạy trên trang có đúng tốc độ không? | Không. Hình gói được chiếu chậm để dễ nhìn. Các con số và đồ thị mới là kết quả của mô hình. |
