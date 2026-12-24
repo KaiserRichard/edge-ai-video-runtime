@@ -35,7 +35,7 @@ Lúc bảo vệ vẫn là bảng đó, sáu nút đó, lời giải thích đó.
 | Bấm ở slide 13 (khoảng 2 phút) | "Mất gói" | "AIMD bật" |
 | Khi thầy muốn xem thêm | "Cơ sở", "Bộ đệm ngắn", "Bộ đệm dài" | "AIMD tắt", kết quả cuối |
 
-Mạnh nói trước rồi đổi chỗ cho Trường. Nên luyện cả phần của nhau để trả lời được khi thầy hỏi bất kỳ bạn nào.
+Mạnh nói trước rồi đổi chỗ cho Trường. Nên luyện cả phần của nhau. Cuối tài liệu có các câu thầy có thể hỏi về phần phụ trách của từng bạn.
 
 ## Chuẩn bị trước giờ bảo vệ (khoảng 10 phút)
 
@@ -306,6 +306,8 @@ Mở thư mục DEMO\_TRUC\_TIEP. Các tệp được đánh số theo thứ t�
 
 ## NÓI ĐÚNG KHI THẦY HỎI
 
+Các câu về trang demo:
+
 | Thầy hỏi | Trả lời |
 | --- | --- |
 | Đây có phải mạng thật không? | Không, demo này là mô hình mô phỏng trong MATLAB SimEvents. (Demo dự phòng dùng gói RTP thật nhưng trên cùng một laptop, việc mất gói do chương trình gửi chủ động tạo.) Số đo giữa Raspberry Pi và máy tính nằm trong báo cáo. |
@@ -316,3 +318,61 @@ Mở thư mục DEMO\_TRUC\_TIEP. Các tệp được đánh số theo thứ t�
 | Vì sao AoI hình răng cưa? | AoI là tuổi của kết quả AI mới nhất. Nó tăng theo thời gian, có kết quả mới thì tụt xuống. Mất ảnh thì phải đợi lâu hơn nên nhọn cao hơn. |
 | Vì sao độ trễ nằm ngang dù có jitter? | Bộ đệm phát giữ ảnh tới đúng hạn rồi mới đưa đi, nên che được dao động trễ. Đó là mục đích của bộ đệm. |
 | Gói chạy trên trang có đúng tốc độ không? | Không. Hình gói được chiếu chậm để dễ nhìn. Các con số và đồ thị mới là kết quả của mô hình. |
+
+## Câu hỏi thầy có thể hỏi về phần phụ trách
+
+Báo cáo ghi cả nhóm cùng tìm hiểu, nên thầy có thể hỏi bất kỳ ai về cả hệ thống. Bạn nào cũng cần tự nói được đoạn này trong khoảng một phút:
+
+Camera chụp ảnh và nén JPEG. Mỗi ảnh được chia thành khoảng năm gói RTP, gửi bằng UDP. Trên đường, gói có thể mất hoặc đến chậm. Bên nhận ghép gói theo số thứ tự và chờ tới hạn phát: thiếu gói thì ảnh bị mất, đủ gói nhưng đến sau hạn thì ảnh bị muộn. Ảnh đúng hạn vào hàng đợi rồi tới AI. Mỗi giây, bên nhận gửi báo cáo RTCP về tỉ lệ mất gói và jitter. Bên gửi dựa vào đó để chỉnh cỡ ảnh theo quy tắc AIMD.
+
+Câu hỏi ngoài phần mình thì trả lời ý chính, rồi mời bạn phụ trách nói thêm. Không chắc con số thì nói sẽ mở báo cáo để xem, không đoán.
+
+### Mạnh: cần nắm chắc
+
+**Báo cáo ghi:** Nghiên cứu thuật toán bộ đệm phát và ước lượng jitter; mô phỏng mất gói và độ sâu bộ đệm; demo.
+
+**Đọc lại:** Mục 2.2, 2.3, 6.3, 6.4, 6.5 của báo cáo.
+
+- Jitter: d = khoảng cách lúc đến − khoảng cách dấu thời gian của hai gói liên tiếp. Sau đó J mới = J cũ + (độ lớn của d − J cũ) / 16.
+- Hạn phát của một ảnh = lúc gói đầu tiên của luồng đến + khoảng cách lúc chụp so với gói đầu đó + độ sâu D.
+- Xác suất mất ảnh = 1 − (1 − p)ⁿ, với p là tỉ lệ mất gói và n là số gói mỗi ảnh. Với p = 5 % và n = 5 thì khoảng 23 %.
+
+| Thầy hỏi | Trả lời |
+| --- | --- |
+| Vì sao chia cho 16? | Để làm mượt. Một gói bất thường chỉ làm J đổi 1/16 phần chênh lệch. Đây là hệ số của RFC 3550. |
+| Hai máy lệch đồng hồ thì jitter có sai không? | Không. Công thức chỉ dùng khoảng thời gian trên từng máy, không trừ giờ của máy này cho máy kia. |
+| Mất nhiều gói thì jitter có tăng không? | Gần như không. Đo thật: không lỗi là 0,17 ms, mất 10 % số gói vẫn chỉ 0,24 ms. Jitter tăng khi độ trễ dao động: độ lệch chuẩn 20 ms cho jitter 16,09 ms. |
+| Chọn độ sâu bộ đệm D thế nào? | Theo mức dao động của trễ. Đo thật với độ lệch chuẩn 20 ms: D = 20, 50, 100, 200 ms cho 93,5; 14,3; 0,02 và 0 % ảnh muộn. Chọn 100 ms, vì 200 ms chỉ làm trễ thêm khoảng 100 ms. Nếu trễ chỉ dao động ± 5 ms thì 20 ms đã đủ. |
+| Báo cáo ghi 93,5 % ảnh muộn, sao demo chỉ 71,6 %? | Cùng cài đặt trễ và D = 20 ms, nhưng là hai lượt khác nhau. Hạn phát của cả lượt dựa vào gói đầu tiên. Ở lượt demo, gói đầu đến chậm hơn nên mọi hạn phát lùi lại, ít ảnh muộn hơn. Năm lượt đo thật cũng trải từ 81,6 đến 97,0 %. |
+| Phụ thuộc một gói đầu tiên như vậy có ổn không? | Không, đó là điểm yếu nhóm đã ghi trong phần hạn chế. Cách sửa là ước lượng mốc từ nhiều gói và chỉnh D theo jitter. |
+| Ảnh mất khác ảnh muộn thế nào? | Ảnh mất là không bao giờ đủ gói. Ảnh muộn là đủ gói nhưng sau hạn phát. Tăng D chỉ cứu được ảnh muộn, không cứu được ảnh mất, vì hệ thống không gửi lại gói. |
+
+### Trường: cần nắm chắc
+
+**Báo cáo ghi:** Nghiên cứu thuật toán điều khiển tốc độ AIMD và phản hồi RTCP; mô phỏng khi mạng thay đổi; demo.
+
+**Đọc lại:** Mục 2.4, 2.5, 3.4, 7.4 của báo cáo.
+
+- AIMD: mạng tốt thì cộng thêm một lượng nhỏ, mất nhiều thì nhân với hệ số nhỏ hơn 1.
+- Báo cáo RR gồm: tỉ lệ mất từ báo cáo trước, tổng số gói mất, số thứ tự lớn nhất, jitter, LSR và DLSR.
+- RTT = lúc nhận RR − LSR − DLSR. LSR là lúc bên gửi phát SR, DLSR là thời gian bên nhận giữ trước khi trả lời.
+
+Hai bộ thông số AIMD, dễ bị hỏi nhất:
+
+|  | Chương trình thật (Bảng 2, slide 11) | Mô hình SimEvents (demo) |
+| --- | --- | --- |
+| Giảm khi | Mất trên 5 % | Mất trên 2 % |
+| Mức giảm | Chất lượng JPEG nhân 0,7; kích thước ảnh nhân 0,9 | Hệ số cỡ ảnh nhân 0,8 |
+| Tăng khi | Mất dưới 1 % trong 3 báo cáo liên tiếp và jitter không tăng | Mất không quá 0,5 % trong 3 báo cáo liên tiếp |
+| Mức tăng | Chất lượng cộng 5; kích thước cộng 0,05 | Hệ số cộng 0,05 |
+| Giới hạn | Chất lượng 20–95; kích thước 0,5–1 | Hệ số 0,15–1,5 |
+
+| Thầy hỏi | Trả lời |
+| --- | --- |
+| Vì sao tăng thì cộng mà giảm thì nhân? | Tăng từ từ để dò xem mạng còn chỗ không. Giảm nhân để bớt tải ngay khi có dấu hiệu xấu. Nhiều luồng dùng chung đường truyền sẽ tiến tới chia đều (Chiu và Jain). |
+| Slide 11 ghi mất trên 5 % thì nhân 0,7. Sao demo lại là 2 % và 0,8? | Cùng thuật toán, hai bộ thông số. Slide 11 là chương trình thật, chỉnh chất lượng JPEG; ns-3 dùng cùng ngưỡng này. Demo là mô hình SimEvents, không nén JPEG nên chỉnh thẳng hệ số cỡ ảnh. Không so trực tiếp số của hai bên. |
+| Vì sao phải chờ ba báo cáo tốt mới tăng? | Để chắc là mạng đã tốt lại. Ngưỡng tăng cũng thấp hơn ngưỡng giảm, nhờ đó hệ số không nhảy lên xuống liên tục. |
+| Vì sao hồi phục chậm? | Mỗi lần tăng cần ba báo cáo, tức khoảng 3 giây, mà chỉ cộng 0,05. Từ 0,15 về lại 1,00 cần 17 lần, khoảng 51 giây. Đây là hạn chế: trong ns-3 nhóm đặt tiêu chí hồi phục trong 5 giây và không đạt. |
+| Báo cáo RTCP bị mất thì sao? | RTCP cũng đi bằng UDP nên có thể mất. Khi đó bên gửi giữ nguyên mức đang dùng và chờ báo cáo sau. |
+| Mô phỏng khi mạng thay đổi cho kết quả gì? | Trong ns-3, mất gói đổi mỗi 20 giây: 0, 5, 15 rồi 0 %. Ở đoạn 5 %, ảnh đúng hạn tăng từ 55,2 lên 77,7 %. Ở đoạn 15 %, tăng từ 17,8 lên 61,4 %. Đổi lại ảnh nhỏ hơn. Số này khác demo vì ns-3 dùng 11 gói mỗi ảnh và tính riêng từng đoạn, còn demo khoảng 5 gói và tính cả lượt. |
+| AIMD đã đo trên mạng thật chưa? | Chưa. Mới có mô phỏng và chạy thử trên một máy. Trong mọi phép đo giữa hai máy thật, AIMD được tắt để tốc độ gửi không đổi. |
