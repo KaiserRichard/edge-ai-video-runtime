@@ -7,12 +7,23 @@ hide:
 
 [Tải bản Word](../assets/demo-cn/HUONG_DAN_DEMO.docx){ .md-button } [Mở trang luyện tập](mo-phong/index.html){ .md-button .md-button--primary }
 
-Dành cho Mạnh và Trường. Chạy trên laptop của Khánh, không cần mạng và không cần Raspberry Pi.
+Dành cho Mạnh và Trường. Cả hai demo chạy trên một laptop của Khánh, không cần mạng và không cần Raspberry Pi.
 
 | Demo | Là gì | Khi nào dùng |
 | --- | --- | --- |
-| 1. Chương trình thật | Bên gửi và bên nhận là hai chương trình riêng, truyền gói RTP qua UDP trên cùng máy | Slide 13, khi Hiếu nói; khoảng 1 phút 30 giây |
+| 1. Chương trình thật | Bên gửi và bên nhận là hai chương trình riêng, truyền gói RTP qua UDP trên cùng một laptop | Slide 13, sau khi Hiếu mời; khoảng 1 phút 30 giây |
 | 2. Mô phỏng MATLAB | Mô hình SimEvents; trang web vẽ lại từng gói đi qua hệ thống | Khi thầy muốn xem mô phỏng hoặc hỏi sâu một cơ chế |
+
+## Chia phần
+
+Mỗi bạn vừa bấm vừa nói nửa của mình. Mỗi demo chỉ đổi người ngồi máy một lần.
+
+| Demo | Mạnh bấm và nói | Trường bấm và nói |
+| --- | --- | --- |
+| 1. Chương trình thật | Bước 1 đến 3: giới thiệu, chạy chương trình, mất gói làm hỏng ảnh | Bước 4 và 5: AIMD phản ứng, đọc bảng kết quả, mời Vinh nói tiếp |
+| 2. Mô phỏng MATLAB | Bước 2 đến 5: cơ sở, mất gói, bộ đệm ngắn và bộ đệm dài | Bước 6 đến 9: AIMD tắt, AIMD bật, kết quả cuối |
+
+Khi một bạn đang bấm và nói, bạn kia đứng cạnh màn hình, chỉ vào chỗ được khoanh trong hình.
 
 ## Luyện tập ở nhà
 
@@ -20,7 +31,7 @@ Demo 2 có bản phát lại trên web, mở được trên máy tính nào cũn
 
 [https://kaiserrichard.github.io/edge-ai-video-runtime/demo/mo-phong/](https://kaiserrichard.github.io/edge-ai-video-runtime/demo/mo-phong/)
 
-Sáu nút và cách đọc hình giống hệt trang dùng lúc bảo vệ, chỉ khác là web phát lại các lượt mô phỏng đã lưu, còn lúc bảo vệ thì MATLAB chạy trực tiếp. Hai bạn luyện các bước 2 đến 10 của Demo 2 trên web, rồi chiều thứ Bảy chạy thử cả hai demo trên laptop của Khánh.
+Sáu nút và cách đọc hình giống hệt trang dùng lúc bảo vệ, chỉ khác là web phát lại các lượt mô phỏng đã lưu, còn lúc bảo vệ thì MATLAB chạy trực tiếp. Mỗi bạn luyện nửa của mình trên web, rồi thử cả nửa của bạn kia để có thể thay nhau. Chiều thứ Bảy chạy thử cả hai demo trên laptop của Khánh.
 
 ## Chuẩn bị trước giờ bảo vệ (khoảng 10 phút)
 
@@ -35,9 +46,9 @@ Mở thư mục DEMO\_TRUC\_TIEP. Các tệp được đánh số theo thứ t�
 | Ai | Bấm đúp | Chờ thấy gì |
 | --- | --- | --- |
 | Mạnh | 1\_BANG\_THEO\_DOI | Trình duyệt mở bảng theo dõi. Giữ nguyên cửa sổ đen, không đóng. |
-| Mạnh (bên nhận) | 2\_BEN\_NHAN | Dòng READY |
-| Trường (bên gửi) | 3\_BEN\_GUI, trong vòng 90 giây sau READY | Chuyển ngay sang trình duyệt; mỗi lượt dài 20 giây |
-| Mạnh | 4\_XEM\_KET\_QUA, sau khi cửa sổ bên nhận báo BEN NHAN DA XONG | Bảng kết quả từng 5 giây |
+| Mạnh | 2\_BEN\_NHAN | Cửa sổ chương trình nhận hiện dòng READY |
+| Mạnh | 3\_BEN\_GUI, trong vòng 90 giây sau READY | Chuyển ngay sang trình duyệt; mỗi lượt dài 20 giây |
+| Trường | 4\_XEM\_KET\_QUA, sau khi cửa sổ bên nhận báo BEN NHAN DA XONG | Bảng kết quả từng 5 giây |
 
 ### Bước 1. Mở bảng theo dõi
 
@@ -47,7 +58,7 @@ Mở thư mục DEMO\_TRUC\_TIEP. Các tệp được đánh số theo thứ t�
 
 ### Bước 2. Chạy bên nhận rồi bên gửi: 5 giây đầu, chưa mất gói
 
-**Mạnh và Trường:** Mạnh bấm 2\_BEN\_NHAN và chờ READY, Trường bấm 3\_BEN\_GUI. Cuộn trang để thấy cả ô video và ô vạch gói như hình.
+**Mạnh:** Nói câu giới thiệu trước: "Nhóm chạy thử trên một laptop. Bên gửi và bên nhận là hai chương trình riêng, truyền gói RTP cho nhau qua UDP. Ảnh sọc màu do chương trình tạo ra, khối AI là giả lập." Sau đó bấm 2\_BEN\_NHAN, chờ READY, bấm 3\_BEN\_GUI rồi chuyển ngay sang trình duyệt. Cuộn trang để thấy cả ô video và ô vạch gói như hình.
 
 ![Bước 2. Chạy bên nhận rồi bên gửi: 5 giây đầu, chưa mất gói](../assets/demo-cn/d1_run.png)
 
@@ -55,15 +66,15 @@ Mở thư mục DEMO\_TRUC\_TIEP. Các tệp được đánh số theo thứ t�
 
 ### Bước 3. Giây 5 đến 15: bỏ 5 % rồi 15 % số gói
 
-**Trường:** Không cần bấm gì. Chỉ vào vạch đỏ, rồi chỉ ô On-time frames.
+**Mạnh:** Không cần bấm gì. Chỉ vào vạch đỏ, rồi chỉ ô On-time frames.
 
 ![Bước 3. Giây 5 đến 15: bỏ 5 % rồi 15 % số gói](../assets/demo-cn/d1_loss.png)
 
-**Nói:** Bên gửi cố ý bỏ gói. Vạch đỏ là gói mất. Tỉ lệ ảnh đúng hạn giảm mạnh hơn tỉ lệ mất gói, vì thiếu một gói là hỏng cả ảnh.
+**Nói:** Bên gửi cố ý bỏ gói. Vạch đỏ là gói mất. Tỉ lệ ảnh đúng hạn giảm mạnh hơn tỉ lệ mất gói, vì thiếu một gói là hỏng cả ảnh. Mời bạn Trường nói tiếp về cách bên gửi phản ứng.
 
 ### Bước 4. Cuối lượt: xem AIMD phản ứng
 
-**Trường:** Cuộn xuống hai ô như hình. Có thể làm sau khi lượt chạy kết thúc, hình vẫn còn trên trang.
+**Trường:** Đổi người sau khi lượt chạy 20 giây kết thúc, hình vẫn còn trên trang. Cuộn xuống hai ô như hình.
 
 ![Bước 4. Cuối lượt: xem AIMD phản ứng](../assets/demo-cn/d1_aimd.png)
 
@@ -71,7 +82,7 @@ Mở thư mục DEMO\_TRUC\_TIEP. Các tệp được đánh số theo thứ t�
 
 ### Bước 5. Xem bảng kết quả
 
-**Mạnh:** Khi cửa sổ bên nhận báo BEN NHAN DA XONG, bấm đúp 4\_XEM\_KET\_QUA. Bảng dưới là kết quả một lượt chạy thử; mỗi lượt lệch nhau một ít vì gói bị bỏ ngẫu nhiên.
+**Trường:** Khi cửa sổ bên nhận báo BEN NHAN DA XONG, bấm đúp 4\_XEM\_KET\_QUA. Bảng dưới là kết quả một lượt chạy thử; mỗi lượt lệch nhau một ít vì gói bị bỏ ngẫu nhiên.
 
 | Khoảng (s) | Mất gói (%) | Ảnh gửi | Đúng hạn | Mất ảnh (%) | Chất lượng JPEG |
 | --- | --- | --- | --- | --- | --- |
@@ -79,6 +90,8 @@ Mở thư mục DEMO\_TRUC\_TIEP. Các tệp được đánh số theo thứ t�
 | 5–10 | 5,0 | 75 | 58 | 22,7 | 56–80 |
 | 10–15 | 13,6 | 75 | 48 | 36,0 | 20–39 |
 | 15–20 | 0,0 | 75 | 75 | 0,0 | 20–25 |
+
+**Nói:** Đoạn mất nhiều gói nhất cũng là đoạn mất nhiều ảnh nhất. Khi hết mất gói, ảnh lại đến đủ. Lúc đó vẫn phải chọn ảnh nào cho AI, mời bạn Vinh trình bày tiếp.
 
 ### Khi demo 1 gặp sự cố
 
@@ -88,7 +101,7 @@ Mở thư mục DEMO\_TRUC\_TIEP. Các tệp được đánh số theo thứ t�
 
 ## DEMO 2. MÔ PHỎNG MATLAB
 
-Mở thư mục SimEvents\_v2\_Visual\_Atlas\\demo. Bên trái màn hình là mô hình Simulink, bên phải là trang web. Mạnh bấm nút, Trường chỉ và giải thích.
+Mở thư mục SimEvents\_v2\_Visual\_Atlas\\demo. Bên trái màn hình là mô hình Simulink, bên phải là trang web. Mạnh bấm và nói bước 2 đến 5, Trường bấm và nói bước 6 đến 9.
 
 | Ai | Bấm đúp | Chờ thấy gì |
 | --- | --- | --- |
@@ -131,11 +144,11 @@ Mở thư mục SimEvents\_v2\_Visual\_Atlas\\demo. Bên trái màn hình là m�
 
 ![Bước 5. Bấm "Bộ đệm dài"](../assets/demo-cn/d2_long.png)
 
-**Nói:** Tăng bộ đệm lên 200 ms thì không còn ảnh muộn, đổi lại độ trễ tăng từ 47 lên 227 ms.
+**Nói:** Tăng bộ đệm lên 200 ms thì không còn ảnh muộn, đổi lại độ trễ tăng từ 47 lên 227 ms. Mời bạn Trường nói về điều khiển tốc độ.
 
 ### Bước 6. Bấm "AIMD tắt"
 
-**Mạnh:** Chờ đến sau giây 8 của mô phỏng, lúc bắt đầu mất 15 % số gói.
+**Trường:** Đổi người ngồi máy, bấm nút. Chờ đến sau giây 8 của mô phỏng, lúc bắt đầu mất 15 % số gói.
 
 ![Bước 6. Bấm "AIMD tắt"](../assets/demo-cn/d2_fixed.png)
 
@@ -143,7 +156,7 @@ Mở thư mục SimEvents\_v2\_Visual\_Atlas\\demo. Bên trái màn hình là m�
 
 ### Bước 7. Bấm "AIMD bật": lúc mất gói
 
-**Mạnh:** Chờ đến sau giây 8, chỉ vào ô Điều khiển AIMD.
+**Trường:** Bấm nút, chờ đến sau giây 8, chỉ vào ô Điều khiển AIMD.
 
 ![Bước 7. Bấm "AIMD bật": lúc mất gói](../assets/demo-cn/d2_down.png)
 
@@ -165,7 +178,7 @@ Mở thư mục SimEvents\_v2\_Visual\_Atlas\\demo. Bên trái màn hình là m�
 
 ### Bước 10. Giải thích từng khối khi thầy hỏi
 
-**Trường:** Dùng khi thầy hỏi "khối này làm gì". Có thể bấm cả khi mô phỏng đang chạy.
+**Mạnh và Trường:** Dùng khi thầy hỏi "khối này làm gì". Mạnh trả lời về Kênh truyền và Bên nhận; Trường trả lời về phần gửi, Báo cáo RTCP và AIMD. Có thể bấm cả khi mô phỏng đang chạy.
 
 ![Bước 10. Giải thích từng khối khi thầy hỏi](../assets/demo-cn/d2_key.png)
 
@@ -180,7 +193,7 @@ Mở thư mục SimEvents\_v2\_Visual\_Atlas\\demo. Bên trái màn hình là m�
 | AIMD tắt | 4,4 | 16,0 | 0,0 | 131 |
 | AIMD bật | 4,6 | 10,5 | 0,0 | 131 |
 
-Mỗi lượt dài khoảng 30 giây, hai lượt AIMD dài 40 giây. Nếu ít thời gian, chỉ chạy "Mất gói" rồi "AIMD bật".
+Mỗi lượt dài khoảng 30 giây, hai lượt AIMD dài 40 giây. Nếu ít thời gian, Mạnh chỉ chạy "Mất gói", Trường chỉ chạy "AIMD bật".
 
 ### Khi demo 2 gặp sự cố
 
